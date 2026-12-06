@@ -16,7 +16,7 @@ To resume an interrupted trial, rerun the command with the same database and see
 
 ## Talk to the live café agent
 
-Open **Talk to the café** from the dashboard. Type an order or enable the microphone. The configured LLM responds to your actual messages. With `DEEPGRAM_API_KEY` configured, Deepgram transcribes microphone input and voices replies.
+Type an order or enable the microphone on the [live café page](http://127.0.0.1:7862/live). The configured LLM responds to your actual messages. With `DEEPGRAM_API_KEY` configured, Deepgram transcribes microphone input and voices replies.
 
 The agent reads the active steering profile from the selected SQLite database before each reply. The page shows the profile it is using. Each live conversation keeps its own chat history for the current session. When the direct model key is missing or rejected, the live page uses Deepgram's managed Gemini model if a Deepgram key is configured and shows that source in the model label.
 
@@ -26,11 +26,13 @@ Say **That's all** when you finish ordering. The café confirms the order and ch
 
 ## Show the conversation demo
 
-Open **Conversation demo** in the dashboard header. Choose a customer and a drink, then run the demo. You will see the first conversation from each of two matched six-order trials, the profile the reviewer updates after day one, and the difference in order completion and satisfaction. Each demo runs in its own in-memory SQLite database. It uses the same simulator, scoring, and profile validation as the daily runner.
+Open **Conversation demo** in the dashboard header. Choose a customer and a drink, then click **Run simulation**. The demo scores a baseline and tries increases and decreases in speaking pace, upsell rate, and emotion gain. It also tests shifts toward serene and playful tones. Every trial uses the same six orders and random seeds. Each round starts from the best profile so far. The demo tries smaller adjustments when the initial steps stop improving the score and stops when those yield no improvement or it reaches ten rounds.
 
-The default uses scripted dialogue and displays the actual conversation and steering dials recorded by the simulator. With `DEEPGRAM_API_KEY` configured, choose **Deepgram voices** under **Playback** to hear the barista and customer read their turns in distinct Flux voices. The configured steering gateway applies the barista's reviewed pace and dials. Plain Flux audio uses the reviewed pace during browser playback.
+The trial table shows each adjustment, score, and customer outcome. The demo selects the highest-scoring trial that meets the 60% mean satisfaction floor. If every trial falls below the floor, it selects the highest score overall. The two conversation panels show the baseline and selected profile. Each demo runs in its own in-memory SQLite database and uses the same simulator, scoring, and profile validation as the daily runner.
 
-With a Groq, Gemini, or OpenAI key configured, **AI-generated dialogue** sends one request per trial to rephrase the displayed conversation. Both dialogue modes score six matched simulated orders. The rephrasing preserves the order facts, turn sequence, and steering dials. If the model is unavailable or rate-limited, the demo displays a notice and continues with scripted dialogue. Enable **External agent** under **Reviewer** when `CAFE_REVIEW_AGENT_URL` is configured to use that endpoint for review decisions.
+The default uses scripted dialogue. With `DEEPGRAM_API_KEY` configured, choose **Deepgram voices** under **Playback** to hear the two displayed conversations. The steering gateway applies the barista's pace and dials when configured. Plain Flux audio uses the profile's pace during browser playback.
+
+With a Groq, Gemini, or OpenAI key configured, **AI-generated dialogue** rephrases the two displayed conversations and preserves the order facts, turn sequence, and steering dials. If the model is unavailable or rate-limited, the demo continues with scripted dialogue. Choose **External agent** under **Reviewer** when `CAFE_REVIEW_AGENT_URL` is configured to include that reviewer's suggestion in the search.
 
 ## Use an external reviewer
 

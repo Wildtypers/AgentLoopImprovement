@@ -12,7 +12,6 @@
     <div class="topbar-inner">
       <a class="brand" href="/demo">Adaptive Cafe</a>
       <nav aria-label="Cafe views">
-        <a href="/live">Talk to the café</a>
         <a href="/demo" aria-current="page">Simulation</a>
         <a href="/">Database</a>
       </nav>
@@ -24,7 +23,7 @@
     <div class="page-heading">
       <div>
         <h1>Café counter</h1>
-        <p>See how the café agent serves the same customer before and after a steering review.</p>
+        <p>Compare steering adjustments on the same simulated orders and see how the best profile serves the customer.</p>
       </div>
       <span class="mode-label">Synthetic customers</span>
     </div>
@@ -56,19 +55,42 @@
       </label>
       <button id="run" type="submit" disabled>Run simulation <span aria-hidden="true">→</span></button>
       <p class="scenario-description" id="scenario-description"></p>
-      <p class="dialogue-description" id="dialogue-description" hidden>AI mode rephrases one conversation per trial. Six simulated orders determine each trial's results.</p>
+      <p class="dialogue-description" id="dialogue-description" hidden>AI mode rephrases the baseline and selected conversations. Trial scores come from the scripted simulation.</p>
       <p class="audio-notice" id="audio-notice" role="status" hidden></p>
       <p class="error" id="error" role="alert" hidden></p>
     </form>
     <audio id="audio-player" preload="auto" hidden></audio>
 
-    <div class="stage" aria-label="Simulation results">
+    <section class="panel comparison" id="comparison" aria-labelledby="comparison-title" hidden>
+      <header class="panel-header">
+        <div>
+          <h2 id="comparison-title">Trial scores</h2>
+          <p class="score-guide" id="score-guide"></p>
+        </div>
+      </header>
+      <p class="trial-progress" id="trial-progress" role="status"></p>
+      <p id="summary" class="summary" role="status" hidden></p>
+      <div class="score-scroll" id="score-scroll" role="region" aria-label="Trial score table" tabindex="0" hidden>
+        <table class="scores" aria-labelledby="comparison-title" aria-describedby="score-guide">
+          <thead>
+            <tr>
+              <th scope="col">Trial</th>
+              <th scope="col">Steering changes</th>
+              <th scope="col">Orders completed</th>
+              <th scope="col">Mean satisfaction</th>
+              <th scope="col">Profit / order</th>
+              <th scope="col">Objective score</th>
+            </tr>
+          </thead>
+          <tbody id="trial-scores"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="stage" aria-label="Featured conversations and steering review">
       <section class="panel trial" id="baseline" data-state="waiting" aria-labelledby="baseline-title">
         <header class="panel-header">
-          <div>
-            <p class="panel-label">BEFORE REVIEW</p>
-            <h2 id="baseline-title">Baseline order</h2>
-          </div>
+          <h2 id="baseline-title">Baseline order</h2>
           <span class="profile" data-profile hidden></span>
         </header>
         <div class="profile-settings" data-settings hidden></div>
@@ -81,33 +103,26 @@
 
       <section class="panel review" id="review" data-state="waiting" aria-labelledby="review-title">
         <header class="panel-header">
-          <div>
-            <p class="panel-label">BETWEEN TRIALS</p>
-            <h2 id="review-title">Steering review</h2>
-          </div>
+          <h2 id="review-title">Steering review</h2>
         </header>
         <div class="review-body" id="review-body" aria-live="polite">
-          <p class="empty">The reviewer checks the first trial and can adjust the profile for the next order.</p>
+          <p class="empty">The reviewer checks the baseline and suggests which settings to adjust.</p>
         </div>
       </section>
 
-      <section class="panel trial" id="updated" data-state="waiting" aria-labelledby="updated-title">
+      <section class="panel trial" id="winner" data-state="waiting" aria-labelledby="winner-title" tabindex="-1">
         <header class="panel-header">
-          <div>
-            <p class="panel-label">AFTER REVIEW</p>
-            <h2 id="updated-title">Follow-up order</h2>
-          </div>
+          <h2 id="winner-title">Selected order</h2>
           <span class="profile" data-profile hidden></span>
         </header>
         <div class="profile-settings" data-settings hidden></div>
         <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
-        <div class="chat" data-chat role="log" aria-label="Follow-up conversation" tabindex="0">
-          <p class="empty">The same customer returns with the same order under the new profile.</p>
+        <div class="chat" data-chat role="log" aria-label="Selected conversation" tabindex="0">
+          <p class="empty">The conversation for the selected profile appears here.</p>
         </div>
         <div class="result" data-result hidden></div>
       </section>
     </div>
-    <p id="summary" class="summary" role="status" hidden></p>
   </main>
 </body>
 </html>

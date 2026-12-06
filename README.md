@@ -20,8 +20,7 @@ py -3.12 -m venv .venv
 ```
 
 - Open the [Adaptive Café dashboard](http://127.0.0.1:7862/).
-- In the [Conversation demo](http://127.0.0.1:7862/demo), choose a customer and a drink, then click **Run simulation**. The scripted demo runs without API keys.
-- To order at the [live café](http://127.0.0.1:7862/live), copy `.env.example` to `.env` if needed and add a Groq, Gemini, OpenAI, or Deepgram API key. A Deepgram key also enables microphone input and spoken replies.
+- In the [Conversation demo](http://127.0.0.1:7862/demo), choose a customer and a drink, then click **Run simulation** to compare steering trials and see the selected profile. The scripted demo runs without API keys.
 
 Keep PowerShell open while you use the app. Press `Ctrl+C` to stop it. For timed simulations and review options, see the [Adaptive Café guide](cafe/review/README.md).
 

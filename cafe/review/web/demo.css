@@ -63,9 +63,27 @@ main { padding-block: clamp(1.55rem, 4vw, 3.25rem) 2rem; }
 .stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15.5rem, .71fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
 .panel { min-width: 0; background: var(--white); border: 1px solid var(--line); border-radius: 12px; }
 .panel[data-state='running'] { border-color: #baaaea; }
-.panel-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 74px; padding: .8rem .95rem; border-bottom: 1px solid var(--line); }
-.panel-label { font-size: .64rem; font-weight: 725; letter-spacing: .09em; color: var(--muted); }
+.panel-header { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 60px; padding: .8rem .95rem; border-bottom: 1px solid var(--line); }
 .panel-header h2 { margin-top: .08rem; font-size: 1.05rem; letter-spacing: -.025em; }
+.comparison { margin-bottom: 1rem; }
+.score-guide { margin-top: .2rem; color: var(--muted); font-size: .8rem; }
+.trial-progress { padding: .55rem .95rem; color: var(--muted); font-size: .79rem; }
+.score-scroll { max-height: clamp(12rem, 43vh, 24rem); overflow: auto; }
+.score-scroll:focus-visible { outline-offset: -3px; }
+.scores { width: 100%; min-width: 40rem; border-collapse: collapse; font-size: .82rem; }
+.scores th, .scores td { padding: .56rem .95rem; border-top: 1px solid var(--line); vertical-align: top; }
+.scores thead th { position: sticky; top: 0; z-index: 1; color: var(--muted); background: #f9f7fc; box-shadow: 0 1px var(--line); font-size: .72rem; font-weight: 675; }
+.scores th { text-align: left; }
+.scores td, .scores thead th:nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+.scores .trial-settings { text-align: left; }
+.scores tr { scroll-margin-top: 3rem; }
+.trial-settings span, .trial-meta, .below-target { display: block; }
+.trial-label { font-weight: 700; }
+.trial-meta { color: var(--muted); font-size: .72rem; font-weight: 500; }
+.below-target { color: var(--red); font-size: .7rem; }
+.objective-score { font-weight: 750; }
+.scores tr[data-selected] { background: var(--green-soft); }
+.selected-trial { display: inline-block; margin-top: .17rem; color: var(--green); font-size: .72rem; font-weight: 750; }
 .profile { flex: none; padding: .14rem .4rem; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font-size: .73rem; font-weight: 725; font-variant-numeric: tabular-nums; }
 .profile-settings { display: flex; flex-wrap: wrap; gap: .4rem; padding: .56rem .85rem; border-bottom: 1px solid var(--line); }
 .setting { border-radius: 5px; padding: .16rem .35rem; background: #f6f4fa; color: var(--muted); font-size: .72rem; font-weight: 590; white-space: nowrap; }
@@ -99,7 +117,7 @@ main { padding-block: clamp(1.55rem, 4vw, 3.25rem) 2rem; }
 .metrics > div { min-width: 3.8rem; }
 .metrics dt { color: var(--muted); font-size: .7rem; }
 .metrics dd { font-variant-numeric: tabular-nums; font-weight: 730; font-size: .94rem; }
-.review-title { font-weight: 730; font-size: .88rem; }
+.review-title { margin-top: .6rem; font-weight: 730; font-size: .82rem; }
 .review-source { font-size: .72rem; font-weight: 665; color: var(--warm-ink); }
 .review-text, .expected-effect { margin-top: .5rem; color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 .expected-effect { font-size: .77rem; }
@@ -108,8 +126,8 @@ main { padding-block: clamp(1.55rem, 4vw, 3.25rem) 2rem; }
 .changes li { display: flex; align-items: center; justify-content: space-between; gap: .22rem .45rem; flex-wrap: wrap; padding: .38rem .45rem; border-radius: 5px; background: var(--warm); color: var(--warm-ink); font-size: .74rem; }
 .changes strong { color: var(--ink); font-weight: 675; }
 .changes span { font-variant-numeric: tabular-nums; }
-.next-review { border-top: 1px solid var(--line); margin-top: .85rem; padding-top: .65rem; }
-.summary { background: var(--green-soft); color: var(--green); border: 1px solid #d8ebde; border-radius: 9px; margin-top: .9rem; padding: .55rem .75rem; font-weight: 630; font-size: .85rem; }
+.summary { background: var(--green-soft); color: var(--green); border: 1px solid #d8ebde; border-radius: 9px; margin: .75rem .95rem; padding: .55rem .75rem; font-weight: 630; font-size: .85rem; }
+.summary a { margin-inline-start: .25rem; white-space: nowrap; }
 
 @media (max-width: 990px) {
   .stage { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

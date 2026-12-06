@@ -92,6 +92,7 @@ async def run_day(
     resume_trial_id: int | None = None, started_at: datetime | None = None,
     prepare_order: Callable[[int, OrderResult], Awaitable[OrderResult]] | None = None,
     on_trial_closed: Callable[[TrialSummary], Awaitable[None]] | None = None,
+    review: bool = True,
 ) -> TrialSummary:
     """Run a trial, spacing its orders across a wall-clock day when requested."""
     if orders_per_day < 1:
@@ -140,10 +141,11 @@ async def run_day(
         if status is not None:
             status.update(phase="waiting", next_update_at=deadline.isoformat())
         await asyncio.sleep(remaining)
-    if status is not None:
+    if status is not None and review:
         status.update(phase="reviewing", next_update_at=None)
     summary = store.close_trial(trial_id)
     if on_trial_closed is not None:
         await on_trial_closed(summary)
-    await review_trial(store, summary, profile, review_mode or mode)
+    if review:
+        await review_trial(store, summary, profile, review_mode or mode)
     return summary

@@ -11,10 +11,16 @@ const audioNotice = document.getElementById('audio-notice');
 const runButton = document.getElementById('run');
 const status = document.getElementById('connection');
 const error = document.getElementById('error');
+const comparison = document.getElementById('comparison');
+const scoreGuide = document.getElementById('score-guide');
+const scoreScroll = document.getElementById('score-scroll');
+const scoreRows = document.getElementById('trial-scores');
+const trialProgress = document.getElementById('trial-progress');
 const summary = document.getElementById('summary');
 const review = document.getElementById('review');
 const reviewBody = document.getElementById('review-body');
-const stages = [document.getElementById('baseline'), document.getElementById('updated')];
+const stages = {baseline: document.getElementById('baseline'), winner: document.getElementById('winner')};
+const scoredTrials = new Map();
 const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
 const percent = new Intl.NumberFormat('en-US', {style: 'percent', maximumFractionDigits: 1});
 const silentWave = 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==';
@@ -26,7 +32,7 @@ let running = false;
 let configured = false;
 let ran = false;
 let scenarios = [];
-let outcomes = {};
+let satisfactionFloor;
 let eventQueue = Promise.resolve();
 let generation = 0;
 let audioReady;
@@ -42,6 +48,14 @@ function element(tag, text, className) {
 function displayName(name) {
   if (name === 'upsell_level') return 'Upsell rate';
   return name.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function profileSettings(profile) {
+  const settings = [`Pace ${profile.pace.toFixed(2)}×`, `Upsell rate ${percent.format(profile.upsell_level)}`];
+  for (const [name, gain] of Object.entries({...profile.emotion_weights, ...profile.base_dials})) {
+    if (gain !== 0) settings.push(`${displayName(name)} ${gain.toFixed(2)}`);
+  }
+  return settings;
 }
 
 function setStatus(text, state) {
@@ -143,40 +157,53 @@ async function playUtterance(event, message, current) {
 }
 
 function resetStage() {
-  outcomes = {};
-  stages.forEach((stage, index) => {
+  scoredTrials.clear();
+  scoreRows.replaceChildren();
+  scoreScroll.hidden = true;
+  comparison.hidden = false;
+  trialProgress.textContent = 'Starting the baseline trial…';
+  for (const [slot, stage] of Object.entries(stages)) {
     stage.dataset.state = 'waiting';
     stage.querySelector('[data-profile]').hidden = true;
     stage.querySelector('[data-settings]').hidden = true;
     stage.querySelector('[data-dialogue-notice]').hidden = true;
-    stage.querySelector('[data-chat]').replaceChildren(element('p', index === 0
-      ? 'Starting the baseline order.' : 'Waiting for the reviewed profile.', 'empty'));
+    stage.querySelector('[data-chat]').replaceChildren(element('p', slot === 'baseline'
+      ? 'Starting the baseline order.' : 'Waiting for the selected profile.', 'empty'));
     stage.querySelector('[data-result]').hidden = true;
-  });
+  }
   review.dataset.state = 'waiting';
   reviewBody.replaceChildren(element('p', 'The reviewer will inspect the baseline trial.', 'empty'));
   summary.hidden = true;
 }
 
-function startTrial({day, profile}) {
-  const stage = stages[day - 1];
+function startTrial({slot, day, profile, orders_per_day: ordersPerTrial}) {
+  const stage = stages[slot];
   stage.dataset.state = 'running';
   const profileBadge = stage.querySelector('[data-profile]');
   profileBadge.textContent = `Profile v${profile.version}`;
   profileBadge.hidden = false;
   const settings = stage.querySelector('[data-settings]');
-  settings.replaceChildren(
-    element('span', `Pace ${profile.pace.toFixed(2)}×`, 'setting'),
-    element('span', `Upsell ${percent.format(profile.upsell_level)}`, 'setting'),
-  );
+  settings.replaceChildren(...profileSettings(profile).map((setting) => element('span', setting, 'setting')));
   settings.hidden = false;
-  if (dialogueControl.value === 'rule') showDialogue({day, source: 'rule'});
+  if (dialogueControl.value === 'rule') showDialogue({slot, source: 'rule'});
   stage.querySelector('[data-chat]').replaceChildren();
-  setStatus(day === 1 ? 'Baseline running' : 'Updated order running', 'active');
+  if (slot === 'baseline') {
+    scoreGuide.textContent = `Each trial uses the same ${ordersPerTrial} simulated orders. The objective balances profit and satisfaction. Trials that reach ${percent.format(satisfactionFloor)} satisfaction rank first.`;
+    trialProgress.textContent = 'Showing the baseline conversation…';
+    setStatus('Baseline running', 'active');
+  } else {
+    const {row} = scoredTrials.get(day);
+    row.dataset.selected = 'true';
+    const link = element('a', 'Selected order', 'selected-trial');
+    link.href = '#winner';
+    row.cells[0].append(link);
+    trialProgress.textContent = day === 1 ? 'Showing the baseline as the selected profile.' : `Showing the conversation from trial ${day}.`;
+    setStatus('Selected order', 'active');
+  }
 }
 
-function showDialogue({day, source, message}) {
-  const stage = stages[day - 1];
+function showDialogue({slot, source, message}) {
+  const stage = stages[slot];
   const settings = stage.querySelector('[data-settings]');
   let badge = settings.querySelector('[data-dialogue-source]');
   if (!badge) {
@@ -190,8 +217,8 @@ function showDialogue({day, source, message}) {
   notice.hidden = !message;
 }
 
-function addUtterance({day, speaker, text, dials, audio_voice: voice}) {
-  const chat = stages[day - 1].querySelector('[data-chat]');
+function addUtterance({slot, speaker, text, dials, audio_voice: voice}) {
+  const chat = stages[slot].querySelector('[data-chat]');
   const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 45;
   const customer = speaker === 'customer';
   const message = element('div', undefined, customer ? 'message customer' : 'message');
@@ -212,8 +239,8 @@ function addUtterance({day, speaker, text, dials, audio_voice: voice}) {
   return message;
 }
 
-function showResult({day, order, summary: trial, completed_orders: completed}) {
-  const stage = stages[day - 1];
+function showResult({slot, order, summary: trial, completed_orders: completed}) {
+  const stage = stages[slot];
   stage.dataset.state = 'complete';
   const result = stage.querySelector('[data-result]');
   const title = order.completed ? `Order completed${order.rating == null ? '' : ` · ${order.rating}/5 rating`}` : 'Customer walked out';
@@ -224,7 +251,7 @@ function showResult({day, order, summary: trial, completed_orders: completed}) {
     ['Orders completed', `${completed}/${trial.n_orders}`],
     ['Mean satisfaction', percent.format(trial.mean_sat)],
     ['Profit / order', money.format(trial.mean_profit)],
-    ['Objective', trial.objective.toFixed(3)],
+    ['Objective score', trial.objective.toFixed(3)],
   ]) {
     const metric = element('div');
     metric.append(element('dt', label), element('dd', value));
@@ -234,16 +261,18 @@ function showResult({day, order, summary: trial, completed_orders: completed}) {
   if (quote) result.append(quote);
   result.append(metrics);
   result.hidden = false;
-  outcomes[day] = {completed, total: trial.n_orders};
-  review.dataset.state = 'running';
-  setStatus('Reviewing results', 'active');
-  if (day === 1) reviewBody.replaceChildren(element('p', 'Reviewing the baseline trial.', 'empty'));
+  if (slot === 'baseline') {
+    review.dataset.state = 'running';
+    trialProgress.textContent = 'Reviewing the baseline profile…';
+    setStatus('Reviewing baseline', 'active');
+    reviewBody.replaceChildren(element('p', 'Reviewing the baseline trial.', 'empty'));
+  }
 }
 
 function changeList(previous, next, changes) {
   const rows = [];
   function add(name, before, after) {
-    const format = name === 'upsell_level' ? percent.format : (value) => value.toFixed(2);
+    const format = name === 'upsell_level' ? percent.format : (value) => `${value.toFixed(2)}${name === 'pace' ? '×' : ''}`;
     if (before !== after) rows.push([displayName(name), `${format(before)} → ${format(after)}`]);
   }
   for (const [field, value] of Object.entries(changes || {})) {
@@ -256,15 +285,53 @@ function changeList(previous, next, changes) {
   return rows;
 }
 
-function showReview({day, source, rationale, expected_effect: expected, previous_profile: previous,
+function showTrialScore({day, round, base_day: baseDay, label, profile, summary: score, completed_orders: completed, changes}) {
+  const row = element('tr');
+  row.id = `score-trial-${day}`;
+  row.tabIndex = -1;
+  const heading = element('th');
+  heading.scope = 'row';
+  heading.append(
+    element('span', label, 'trial-label'),
+    element('span', `${round ? `Round ${round} · ` : ''}Trial ${day} · Profile v${profile.version}`, 'trial-meta'),
+  );
+
+  const settings = element('td', undefined, 'trial-settings');
+  const base = scoredTrials.get(baseDay);
+  if (base) {
+    settings.append(element('span', `From trial ${baseDay}`, 'trial-meta'));
+    for (const [name, change] of changeList(base.profile, profile, changes)) {
+      settings.append(element('span', `${name} ${change}`));
+    }
+  } else {
+    settings.append(...profileSettings(profile).map((setting) => element('span', setting)));
+  }
+
+  const satisfaction = element('td', percent.format(score.mean_sat));
+  if (!score.valid) satisfaction.append(element('span', 'Below target', 'below-target'));
+  row.append(heading, settings,
+    element('td', `${completed}/${score.n_orders}`), satisfaction,
+    element('td', money.format(score.mean_profit)), element('td', score.objective.toFixed(3), 'objective-score'),
+  );
+  scoredTrials.set(day, {profile, row, score});
+  scoreRows.append(row);
+  scoreScroll.hidden = false;
+
+  if (round) {
+    trialProgress.textContent = `Round ${round} · Trial ${day} scored · ${label}`;
+    setStatus(`Round ${round}`, 'active');
+  }
+}
+
+function showReview({source, rationale, expected_effect: expected, previous_profile: previous,
   profile, changes, reviewer_error: reviewerError}) {
-  const entry = element('section', undefined, day === 1 ? 'first-review' : 'next-review');
-  const heading = day === 1 ? `Profile v${previous.version} → v${profile.version}` : `Next trial · Profile v${profile.version}`;
+  const entry = element('div');
   const sourceLabel = {rule: 'Rule-based reviewer', external: 'External reviewer', llm: 'LLM reviewer'}[source] || 'Reviewer';
-  entry.append(element('h3', heading, 'review-title'), element('p', sourceLabel, 'review-source'));
+  entry.append(element('p', sourceLabel, 'review-source'));
   if (rationale) entry.append(element('p', rationale, 'review-text'));
   const rows = changeList(previous, profile, changes);
   if (rows.length) {
+    entry.append(element('p', 'Suggested changes', 'review-title'));
     const details = element('ul', undefined, 'changes');
     for (const [label, value] of rows) {
       const line = element('li');
@@ -273,25 +340,29 @@ function showReview({day, source, rationale, expected_effect: expected, previous
     }
     entry.append(details);
   } else {
-    entry.append(element('p', 'Settings held steady.', 'review-text'));
+    entry.append(element('p', 'The reviewer suggested keeping the baseline settings.', 'review-text'));
   }
   if (expected) entry.append(element('p', expected, 'expected-effect'));
   if (reviewerError) entry.append(element('p', reviewerError, 'review-warning'));
-  if (day === 1) reviewBody.replaceChildren(entry);
-  else reviewBody.append(entry);
+  reviewBody.replaceChildren(entry);
   review.dataset.state = 'complete';
 }
 
-function finish({profile}) {
+function finish({winner_day: winnerDay, trials_run: trialsRun, rounds_run: roundsRun, stop_reason: stopReason}) {
   running = false;
   ready = false;
   ran = true;
   controls();
-  setStatus('Demo complete', 'complete');
-  const before = outcomes[1];
-  const after = outcomes[2];
-  const comparison = before && after ? `Completed orders went from ${before.completed}/${before.total} to ${after.completed}/${after.total}. ` : '';
-  summary.textContent = `${comparison}Profile v${profile.version} is ready for the next simulated trial.`;
+  setStatus('Search complete', 'complete');
+  const {profile, row, score} = scoredTrials.get(winnerDay);
+  const selection = winnerDay === 1 ? 'Retained the baseline' : `Selected trial ${winnerDay}`;
+  const target = score.valid ? '' : ' Every trial was below the satisfaction target.';
+  const link = element('a', 'View selected trial');
+  link.href = `#${row.id}`;
+  summary.replaceChildren(`${selection} (profile v${profile.version}) with an objective score of ${score.objective.toFixed(3)}.${target} `, link);
+  const rounds = roundsRun ? ` over ${roundsRun} ${roundsRun === 1 ? 'round' : 'rounds'}` : '';
+  const reason = stopReason === 'round_limit' ? 'The search reached its round limit.' : 'The last round found no improvement.';
+  trialProgress.textContent = `Scored ${trialsRun} ${trialsRun === 1 ? 'trial' : 'trials'}${rounds}. ${reason}`;
   summary.hidden = false;
 }
 
@@ -316,6 +387,7 @@ function configure(event) {
   connecting = false;
   ready = configured = true;
   scenarios = event.scenarios;
+  satisfactionFloor = event.satisfaction_floor;
   fillOptions(customerControl, event.scenarios, (item) => item.label);
   fillOptions(drinkControl, event.drinks, (item) => `${item.label} · ${money.format(item.price)}`);
   document.getElementById('reviewer-field').hidden = !event.external_available;
@@ -357,6 +429,7 @@ function connect() {
       if (socket !== connection || current !== generation) return;
       switch (event.type) {
         case 'trial': startTrial(event); break;
+        case 'trial_score': showTrialScore(event); break;
         case 'dialogue': showDialogue(event); break;
         case 'utterance': await playUtterance(event, addUtterance(event), current); break;
         case 'result': showResult(event); break;
