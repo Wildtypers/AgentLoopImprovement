@@ -3,6 +3,28 @@
 Two small starters for voice agents on Deepgram, with voices you can **steer**: excited, sarcastic,
 whispering, an Irish accent, a cowboy.
 
+## Run Adaptive Café
+
+From the repository root in PowerShell, use the existing Python environment if you have it.
+
+```powershell
+.\.venv\cafe-tests\Scripts\python.exe -m cafe.run --dashboard-only
+```
+
+For a fresh checkout, install Python 3.12 or 3.13 and run the commands below. Use `py -3.13` on the first line if you installed Python 3.13.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m cafe.run --dashboard-only
+```
+
+- Open the [Adaptive Café dashboard](http://127.0.0.1:7862/).
+- In the [Conversation demo](http://127.0.0.1:7862/demo), choose a customer and a drink, then click **Run simulation**. The scripted demo runs without API keys.
+- To order at the [live café](http://127.0.0.1:7862/live), copy `.env.example` to `.env` if needed and add a Groq, Gemini, OpenAI, or Deepgram API key. A Deepgram key also enables microphone input and spoken replies.
+
+Keep PowerShell open while you use the app. Press `Ctrl+C` to stop it. For timed simulations and review options, see the [Adaptive Café guide](cafe/review/README.md).
+
 ## Get your keys
 
 | Step | What | Get it at | Put it in `.env` as |
