@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Voice Agent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+    <link rel="stylesheet" href="../shared/base.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="glow"></div>
+    <div class="grain"></div>
+
+    <header>
+        <img class="logo" src="../assets/deepgram-wordmark.svg" alt="Deepgram">
+        <div class="status">
+            <span class="pill" title="Steering: emotions change how the voice sounds"><span id="steer-dot" class="dot"></span><span id="steer-label">steering</span></span>
+            <span class="pill" id="llm" title="The LLM">llm</span>
+        </div>
+    </header>
+
+    <main>
+        <section class="stage">
+            <canvas id="orb"></canvas>
+            <div class="under-orb">
+                <div id="mood" class="mood"></div>
+                <div id="base" class="chips"></div>
+            </div>
+        </section>
+
+        <p id="caption" class="caption"></p>
+
+        <section id="pipe"></section>
+
+        <section id="ribbon"></section>
+    </main>
+
+    <footer class="controls">
+        <div class="buttons">
+            <span class="spacer"></span>
+            <button id="call" class="round idle" title="Start talking"></button>
+            <button id="kbd" class="ghost" title="Type instead" disabled></button>
+        </div>
+        <form id="typing" class="field" hidden>
+            <input id="typed" placeholder="Type a message…" autocomplete="off">
+            <button title="Send"></button>
+        </form>
+        <div id="hint" class="hint">tap to talk</div>
+    </footer>
+
+    <div id="toast"></div>
+    <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,398 @@
+'use strict';
+
+const form = document.getElementById('controls');
+const customerControl = document.getElementById('scenario');
+const drinkControl = document.getElementById('drink');
+const reviewerControl = document.getElementById('reviewer');
+const dialogueControl = document.getElementById('dialogue');
+const playbackControl = document.getElementById('playback');
+const audioPlayer = document.getElementById('audio-player');
+const audioNotice = document.getElementById('audio-notice');
+const runButton = document.getElementById('run');
+const status = document.getElementById('connection');
+const error = document.getElementById('error');
+const summary = document.getElementById('summary');
+const review = document.getElementById('review');
+const reviewBody = document.getElementById('review-body');
+const stages = [document.getElementById('baseline'), document.getElementById('updated')];
+const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+const percent = new Intl.NumberFormat('en-US', {style: 'percent', maximumFractionDigits: 1});
+const silentWave = 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==';
+
+let socket;
+let connecting = false;
+let ready = false;
+let running = false;
+let configured = false;
+let ran = false;
+let scenarios = [];
+let outcomes = {};
+let eventQueue = Promise.resolve();
+let generation = 0;
+let audioReady;
+let settleAudio;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function displayName(name) {
+  if (name === 'upsell_level') return 'Upsell rate';
+  return name.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function setStatus(text, state) {
+  status.textContent = text;
+  status.dataset.state = state;
+}
+
+function controls() {
+  customerControl.disabled = drinkControl.disabled = running || !configured;
+  reviewerControl.disabled = dialogueControl.disabled = playbackControl.disabled = running;
+  runButton.disabled = running || connecting;
+  let label = ran ? 'Run again' : 'Run simulation';
+  if (running) label = 'Simulation running';
+  else if (connecting) label = 'Connecting…';
+  else if (!configured) label = 'Retry connection';
+  runButton.replaceChildren(label);
+  if (!running && !connecting && configured) {
+    const arrow = element('span', '→');
+    arrow.setAttribute('aria-hidden', 'true');
+    runButton.append(arrow);
+  }
+}
+
+function fillOptions(select, items, label) {
+  const current = select.value;
+  select.replaceChildren(...items.map((item) => {
+    const option = element('option', label(item));
+    option.value = item.id;
+    return option;
+  }));
+  if (items.some((item) => item.id === current)) select.value = current;
+}
+
+function updateDescription() {
+  const selected = scenarios.find((item) => item.id === customerControl.value);
+  document.getElementById('scenario-description').textContent = selected?.description || '';
+}
+
+function updateDialogueDescription() {
+  document.getElementById('dialogue-description').hidden = dialogueControl.value !== 'llm';
+}
+
+function stopPlayback() {
+  generation += 1;
+  settleAudio?.();
+  audioPlayer.pause();
+  audioPlayer.removeAttribute('src');
+  audioReady = undefined;
+  eventQueue = Promise.resolve();
+}
+
+function warnAudio(message) {
+  audioNotice.textContent = message;
+  audioNotice.hidden = false;
+}
+
+function primePlayback() {
+  audioNotice.hidden = true;
+  if (playbackControl.value !== 'deepgram') return;
+  // A silent WAV unlocks this element during the trusted form submission.
+  const current = generation;
+  audioPlayer.src = `data:audio/wav;base64,${silentWave}`;
+  audioReady = audioPlayer.play().then(() => true, () => {
+    if (generation === current) warnAudio('The browser blocked audio playback. The transcript is available below.');
+    return false;
+  });
+}
+
+async function playUtterance(event, message, current) {
+  if (event.audio_error) warnAudio(event.audio_error);
+  if (!event.audio || !await audioReady || generation !== current) return;
+
+  await new Promise((resolve) => {
+    function finish() {
+      audioPlayer.removeEventListener('ended', finish);
+      audioPlayer.removeEventListener('error', failClip);
+      delete message.dataset.speaking;
+      if (settleAudio === finish) settleAudio = undefined;
+      resolve();
+    }
+
+    function failClip() {
+      warnAudio('This line could not be played. Its text is available below.');
+      finish();
+    }
+
+    const pace = event.audio_pace ?? 1;
+    audioPlayer.src = `data:audio/wav;base64,${event.audio}`;
+    audioPlayer.defaultPlaybackRate = audioPlayer.playbackRate = pace;
+    audioPlayer.preservesPitch = true;
+    message.dataset.speaking = 'true';
+    settleAudio = finish;
+    audioPlayer.addEventListener('ended', finish);
+    audioPlayer.addEventListener('error', failClip);
+    audioPlayer.play().catch(() => {
+      if (settleAudio === finish) failClip();
+    });
+  });
+}
+
+function resetStage() {
+  outcomes = {};
+  stages.forEach((stage, index) => {
+    stage.dataset.state = 'waiting';
+    stage.querySelector('[data-profile]').hidden = true;
+    stage.querySelector('[data-settings]').hidden = true;
+    stage.querySelector('[data-dialogue-notice]').hidden = true;
+    stage.querySelector('[data-chat]').replaceChildren(element('p', index === 0
+      ? 'Starting the baseline order.' : 'Waiting for the reviewed profile.', 'empty'));
+    stage.querySelector('[data-result]').hidden = true;
+  });
+  review.dataset.state = 'waiting';
+  reviewBody.replaceChildren(element('p', 'The reviewer will inspect the baseline trial.', 'empty'));
+  summary.hidden = true;
+}
+
+function startTrial({day, profile}) {
+  const stage = stages[day - 1];
+  stage.dataset.state = 'running';
+  const profileBadge = stage.querySelector('[data-profile]');
+  profileBadge.textContent = `Profile v${profile.version}`;
+  profileBadge.hidden = false;
+  const settings = stage.querySelector('[data-settings]');
+  settings.replaceChildren(
+    element('span', `Pace ${profile.pace.toFixed(2)}×`, 'setting'),
+    element('span', `Upsell ${percent.format(profile.upsell_level)}`, 'setting'),
+  );
+  settings.hidden = false;
+  if (dialogueControl.value === 'rule') showDialogue({day, source: 'rule'});
+  stage.querySelector('[data-chat]').replaceChildren();
+  setStatus(day === 1 ? 'Baseline running' : 'Updated order running', 'active');
+}
+
+function showDialogue({day, source, message}) {
+  const stage = stages[day - 1];
+  const settings = stage.querySelector('[data-settings]');
+  let badge = settings.querySelector('[data-dialogue-source]');
+  if (!badge) {
+    badge = element('span', undefined, 'setting');
+    settings.append(badge);
+  }
+  badge.dataset.dialogueSource = source;
+  badge.textContent = source === 'llm' ? 'AI-rephrased dialogue' : 'Scripted dialogue';
+  const notice = stage.querySelector('[data-dialogue-notice]');
+  notice.textContent = message || '';
+  notice.hidden = !message;
+}
+
+function addUtterance({day, speaker, text, dials, audio_voice: voice}) {
+  const chat = stages[day - 1].querySelector('[data-chat]');
+  const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 45;
+  const customer = speaker === 'customer';
+  const message = element('div', undefined, customer ? 'message customer' : 'message');
+  const heading = element('div', undefined, 'speaker-row');
+  heading.append(element('span', customer ? 'Customer' : 'Café agent', 'speaker'));
+  if (voice) heading.append(element('span', voice, 'voice'));
+  message.append(heading, element('p', text));
+  const activeDials = Object.entries(dials || {}).filter(([, gain]) => gain > 0);
+  if (activeDials.length) {
+    const chips = element('div', undefined, 'message-dials');
+    for (const [name, gain] of activeDials) {
+      chips.append(element('span', `${displayName(name)} ${gain.toFixed(2)}`, 'dial'));
+    }
+    message.append(chips);
+  }
+  chat.append(message);
+  if (nearBottom) chat.scrollTop = chat.scrollHeight;
+  return message;
+}
+
+function showResult({day, order, summary: trial, completed_orders: completed}) {
+  const stage = stages[day - 1];
+  stage.dataset.state = 'complete';
+  const result = stage.querySelector('[data-result]');
+  const title = order.completed ? `Order completed${order.rating == null ? '' : ` · ${order.rating}/5 rating`}` : 'Customer walked out';
+  const outcome = element('p', title, order.completed ? 'outcome' : 'outcome walkout');
+  const quote = order.review_text ? element('p', `“${order.review_text}”`, 'customer-review') : null;
+  const metrics = element('dl', undefined, 'metrics');
+  for (const [label, value] of [
+    ['Orders completed', `${completed}/${trial.n_orders}`],
+    ['Mean satisfaction', percent.format(trial.mean_sat)],
+    ['Profit / order', money.format(trial.mean_profit)],
+    ['Objective', trial.objective.toFixed(3)],
+  ]) {
+    const metric = element('div');
+    metric.append(element('dt', label), element('dd', value));
+    metrics.append(metric);
+  }
+  result.replaceChildren(outcome);
+  if (quote) result.append(quote);
+  result.append(metrics);
+  result.hidden = false;
+  outcomes[day] = {completed, total: trial.n_orders};
+  review.dataset.state = 'running';
+  setStatus('Reviewing results', 'active');
+  if (day === 1) reviewBody.replaceChildren(element('p', 'Reviewing the baseline trial.', 'empty'));
+}
+
+function changeList(previous, next, changes) {
+  const rows = [];
+  function add(name, before, after) {
+    const format = name === 'upsell_level' ? percent.format : (value) => value.toFixed(2);
+    if (before !== after) rows.push([displayName(name), `${format(before)} → ${format(after)}`]);
+  }
+  for (const [field, value] of Object.entries(changes || {})) {
+    if (value && typeof value === 'object') {
+      for (const name of Object.keys(value)) add(name, previous[field]?.[name] ?? 0, next[field]?.[name] ?? 0);
+    } else if (typeof previous[field] === 'number' && typeof next[field] === 'number') {
+      add(field, previous[field], next[field]);
+    }
+  }
+  return rows;
+}
+
+function showReview({day, source, rationale, expected_effect: expected, previous_profile: previous,
+  profile, changes, reviewer_error: reviewerError}) {
+  const entry = element('section', undefined, day === 1 ? 'first-review' : 'next-review');
+  const heading = day === 1 ? `Profile v${previous.version} → v${profile.version}` : `Next trial · Profile v${profile.version}`;
+  const sourceLabel = {rule: 'Rule-based reviewer', external: 'External reviewer', llm: 'LLM reviewer'}[source] || 'Reviewer';
+  entry.append(element('h3', heading, 'review-title'), element('p', sourceLabel, 'review-source'));
+  if (rationale) entry.append(element('p', rationale, 'review-text'));
+  const rows = changeList(previous, profile, changes);
+  if (rows.length) {
+    const details = element('ul', undefined, 'changes');
+    for (const [label, value] of rows) {
+      const line = element('li');
+      line.append(element('strong', label), element('span', value));
+      details.append(line);
+    }
+    entry.append(details);
+  } else {
+    entry.append(element('p', 'Settings held steady.', 'review-text'));
+  }
+  if (expected) entry.append(element('p', expected, 'expected-effect'));
+  if (reviewerError) entry.append(element('p', reviewerError, 'review-warning'));
+  if (day === 1) reviewBody.replaceChildren(entry);
+  else reviewBody.append(entry);
+  review.dataset.state = 'complete';
+}
+
+function finish({profile}) {
+  running = false;
+  ready = false;
+  ran = true;
+  controls();
+  setStatus('Demo complete', 'complete');
+  const before = outcomes[1];
+  const after = outcomes[2];
+  const comparison = before && after ? `Completed orders went from ${before.completed}/${before.total} to ${after.completed}/${after.total}. ` : '';
+  summary.textContent = `${comparison}Profile v${profile.version} is ready for the next simulated trial.`;
+  summary.hidden = false;
+}
+
+function fail(message) {
+  stopPlayback();
+  running = false;
+  connecting = false;
+  ready = false;
+  controls();
+  setStatus('Connection issue', 'error');
+  error.textContent = message;
+  error.hidden = false;
+}
+
+function sendStart() {
+  socket.send(JSON.stringify({type: 'start', scenario: customerControl.value, drink: drinkControl.value,
+    review_mode: reviewerControl.value, dialogue_mode: dialogueControl.value,
+    audio: playbackControl.value === 'deepgram'}));
+}
+
+function configure(event) {
+  connecting = false;
+  ready = configured = true;
+  scenarios = event.scenarios;
+  fillOptions(customerControl, event.scenarios, (item) => item.label);
+  fillOptions(drinkControl, event.drinks, (item) => `${item.label} · ${money.format(item.price)}`);
+  document.getElementById('reviewer-field').hidden = !event.external_available;
+  if (!event.external_available) reviewerControl.value = 'rule';
+  document.getElementById('dialogue-field').hidden = !event.llm_available;
+  if (!event.llm_available) dialogueControl.value = 'rule';
+  document.getElementById('playback-field').hidden = false;
+  const deepgram = playbackControl.querySelector('option[value="deepgram"]');
+  deepgram.disabled = !event.audio_available;
+  deepgram.textContent = event.audio_available ? 'Deepgram voices' : 'Deepgram voices (key required)';
+  if (!event.audio_available) playbackControl.value = 'text';
+  updateDescription();
+  updateDialogueDescription();
+  controls();
+  if (running) sendStart();
+  else setStatus('Ready', 'waiting');
+}
+
+function connect() {
+  connecting = true;
+  ready = false;
+  setStatus('Connecting', 'waiting');
+  controls();
+  const endpoint = new URL('/ws/demo', window.location.href);
+  endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+  const connection = new WebSocket(endpoint);
+  socket = connection;
+  let receivedConclusion = false;
+  connection.addEventListener('message', ({data}) => {
+    if (socket !== connection) return;
+    const event = JSON.parse(data);
+    if (event.type === 'ready') {
+      configure(event);
+      return;
+    }
+    if (event.type === 'finished' || event.type === 'error') receivedConclusion = true;
+    const current = generation;
+    eventQueue = eventQueue.then(async () => {
+      if (socket !== connection || current !== generation) return;
+      switch (event.type) {
+        case 'trial': startTrial(event); break;
+        case 'dialogue': showDialogue(event); break;
+        case 'utterance': await playUtterance(event, addUtterance(event), current); break;
+        case 'result': showResult(event); break;
+        case 'review': showReview(event); break;
+        case 'finished': finish(event); break;
+        case 'error': fail(event.message || 'The simulation could not complete. Try running it again.'); break;
+      }
+    }).catch(() => {
+      if (socket === connection && current === generation) fail('The demo could not display a response. Try running it again.');
+    });
+  });
+  connection.addEventListener('close', () => {
+    if (socket !== connection) return;
+    ready = false;
+    if (!receivedConclusion && (running || connecting)) {
+      fail('The demo server disconnected. Try again while the café server is running.');
+    }
+  });
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (running || connecting) return;
+  error.hidden = true;
+  if (!configured) {
+    connect();
+    return;
+  }
+  running = true;
+  stopPlayback();
+  primePlayback();
+  resetStage();
+  controls();
+  if (ready && socket.readyState === WebSocket.OPEN) sendStart();
+  else connect();
+});
+customerControl.addEventListener('change', updateDescription);
+dialogueControl.addEventListener('change', updateDialogueDescription);
+connect();

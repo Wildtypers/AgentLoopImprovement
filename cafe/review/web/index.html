@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cafe database</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="database-icon" aria-hidden="true"></span> Adaptive Cafe</div>
+      <div class="header-actions">
+        <a class="demo-link" href="/live">Talk to the café</a>
+        <a class="demo-link" href="/demo">Conversation demo</a>
+        <div class="connection"><span id="connection-dot" aria-hidden="true"></span><span id="connection" role="status">Connecting</span></div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="page-header">
+      <div>
+        <h1>Cafe database</h1>
+        <p>Orders, steering profiles, and the review decisions that connect them.</p>
+      </div>
+      <div class="database-name"><small>SQLite database</small><span id="database-name">—</span></div>
+    </div>
+
+    <section class="panel progress-panel" aria-labelledby="day-title">
+      <div class="progress-heading">
+        <div class="day-label"><h2 id="day-title">Current trial</h2><span id="phase" class="pill">Waiting</span></div>
+        <div id="order-progress" class="mono">—</div>
+      </div>
+      <progress id="progress" value="0" max="1" aria-label="Orders recorded this trial"></progress>
+      <div class="progress-caption"><span id="day-message">Waiting for the runner to start.</span><span id="schedule" class="mono"></span></div>
+    </section>
+
+    <section class="metrics" aria-label="Trial metrics">
+      <div class="panel metric"><span>Active profile</span><strong id="active-profile">—</strong><small id="profile-setting">—</small></div>
+      <div class="panel metric"><span>Satisfaction</span><strong id="mean-sat">—</strong><small class="metric-trial">Waiting for orders</small></div>
+      <div class="panel metric"><span>Profit / order</span><strong id="mean-profit">—</strong><small class="metric-trial">Waiting for orders</small></div>
+      <div class="panel metric"><span>Objective</span><strong id="objective">—</strong><small id="objective-trial">Available after review</small></div>
+    </section>
+
+    <div class="workspace">
+      <section class="panel records" aria-label="Database records">
+        <div class="tab-scroll"><div class="tabs" id="tabs" role="tablist" aria-label="Database tables">
+          <button type="button" id="tab-trials" role="tab" aria-controls="record-panel" aria-selected="true" data-table="trials">Trials <span></span></button>
+          <button type="button" id="tab-orders" role="tab" aria-controls="record-panel" aria-selected="false" tabindex="-1" data-table="orders">Orders <span></span></button>
+          <button type="button" id="tab-weight_versions" role="tab" aria-controls="record-panel" aria-selected="false" tabindex="-1" data-table="weight_versions">Profiles <span></span></button>
+          <button type="button" id="tab-reviews" role="tab" aria-controls="record-panel" aria-selected="false" tabindex="-1" data-table="reviews">Reviews <span></span></button>
+        </div></div>
+        <div id="record-panel" role="tabpanel" aria-labelledby="tab-trials">
+          <div class="table-tools">
+            <span id="row-count">Loading records…</span>
+            <input id="filter" type="search" placeholder="Filter recent rows" aria-label="Filter recent rows" autocomplete="off">
+          </div>
+          <div class="table-scroll" tabindex="0" aria-label="Scrollable database table">
+            <table><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
+          </div>
+          <p id="empty" class="empty">Waiting for database records.</p>
+        </div>
+      </section>
+
+      <aside id="record-detail" class="panel details" aria-labelledby="detail-title">
+        <div class="detail-header"><h2 id="detail-title" tabindex="-1">Latest review</h2><button id="latest-review" type="button" hidden>Show latest</button></div>
+        <div id="detail-body" class="detail-body"><p class="muted">The review agent will post its decision here after the first trial closes.</p></div>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

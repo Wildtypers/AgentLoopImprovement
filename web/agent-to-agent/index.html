@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Agent to Agent</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+    <link rel="stylesheet" href="../shared/base.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="glow"></div>
+    <div class="grain"></div>
+
+    <header>
+        <img class="logo" src="../assets/deepgram-wordmark.svg" alt="Deepgram">
+        <div class="status">
+            <span class="pill" title="Steering: emotions change how the voices sound"><span id="steer-dot" class="dot"></span><span id="steer-label">steering</span></span>
+            <span class="pill" id="llm" title="The LLM">llm</span>
+        </div>
+    </header>
+
+    <main>
+        <form id="topic-form" class="field topic">
+            <input id="topic" placeholder="What should they talk about?" autocomplete="off">
+            <button id="go" title="Start"></button>
+        </form>
+
+        <section class="duo">
+            <div class="agent" data-side="0">
+                <canvas class="orb"></canvas>
+                <div class="name"></div>
+                <div class="mood"></div>
+                <div class="chips base"></div>
+            </div>
+            <div class="between">
+                <div id="turns" class="turns"></div>
+            </div>
+            <div class="agent" data-side="1">
+                <canvas class="orb"></canvas>
+                <div class="name"></div>
+                <div class="mood"></div>
+                <div class="chips base"></div>
+            </div>
+        </section>
+
+        <p id="caption" class="caption"></p>
+
+        <section id="pipe"></section>
+
+        <section id="ribbon"></section>
+    </main>
+
+    <footer class="controls">
+        <form id="direct" class="field" hidden>
+            <span class="clap"></span>
+            <input id="direction" placeholder="Add a twist… “The CEO just joined the call.”" autocomplete="off">
+            <button title="Send"></button>
+        </form>
+        <div id="hint" class="hint">pick a topic · press play · 🎧</div>
+    </footer>
+
+    <div id="toast"></div>
+    <script type="module" src="app.js"></script>
+</body>
+</html>

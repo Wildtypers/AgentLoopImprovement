@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live café · Adaptive Cafe</title>
+  <link rel="stylesheet" href="/assets/live.css">
+  <script src="/assets/live.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/live">Adaptive Cafe</a>
+      <nav aria-label="Café views">
+        <a href="/live" aria-current="page">Live café</a>
+        <a href="/">Dashboard</a>
+        <a href="/demo">Simulation</a>
+      </nav>
+      <span class="connection" id="connection" data-state="connecting" role="status">Connecting</span>
+    </div>
+  </header>
+
+  <main>
+    <header class="page-heading">
+      <h1>Talk to the café</h1>
+      <p>Ask about the menu or talk through an order with the live café agent.</p>
+    </header>
+
+    <div class="workspace">
+      <section class="panel conversation" aria-labelledby="conversation-title">
+        <header class="conversation-header">
+          <div>
+            <h2 id="conversation-title">Café conversation</h2>
+            <p id="turn-status" role="status">Connecting to the live agent…</p>
+          </div>
+          <button type="button" class="secondary" id="reset" disabled>Start over</button>
+        </header>
+
+        <div class="chat" id="chat" role="log" aria-label="Conversation" tabindex="0">
+          <div class="welcome" id="welcome">
+            <h3>What can I get for you?</h3>
+            <div class="suggestions" aria-label="Example messages">
+              <button type="button" class="secondary suggestion" disabled>What’s on the menu?</button>
+              <button type="button" class="secondary suggestion" disabled>I’d like a latte.</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <p class="partial" id="partial" hidden></p>
+          <p class="notice" id="notice" role="alert" hidden></p>
+          <div class="feedback" id="order-feedback" role="group" aria-labelledby="feedback-title" hidden>
+            <p id="feedback-title">How was your order?</p>
+            <div class="feedback-actions">
+              <button type="button" class="secondary" data-feedback="Yes, I’m happy with my order." disabled>Happy</button>
+              <button type="button" class="secondary" data-feedback="No, I’m not happy with my order." disabled>Not happy</button>
+            </div>
+          </div>
+          <div class="order-result" id="order-result" role="status" hidden>
+            <span>Order closed</span>
+            <strong id="order-outcome"></strong>
+          </div>
+          <form class="composer" id="composer">
+            <label class="sr-only" for="message">Message to the café</label>
+            <input id="message" name="message" type="text" maxlength="1000" placeholder="Type a message…" required disabled>
+            <button type="submit" class="send" id="send" disabled>Send</button>
+          </form>
+          <div class="audio-controls">
+            <button type="button" class="secondary" id="microphone" aria-pressed="false" disabled>Use microphone</button>
+            <label class="sound"><input type="checkbox" id="spoken-replies" checked disabled> Spoken replies</label>
+            <button type="button" class="secondary" id="reconnect" hidden>Reconnect</button>
+          </div>
+        </div>
+        <audio id="player" preload="auto" hidden></audio>
+      </section>
+
+      <aside class="panel profile director" id="director" aria-labelledby="director-title">
+        <h2 id="director-title">Director activity</h2>
+        <section class="director-block" aria-labelledby="decision-title">
+          <h3 id="decision-title">Applied review</h3>
+          <p class="profile-note" id="director-status">Checking for a saved review…</p>
+          <div class="review-detail" id="director-decision" hidden>
+            <p class="review-source" id="decision-source"></p>
+            <p id="decision-trial" class="profile-note" hidden></p>
+            <p id="decision-rationale" hidden></p>
+            <dl class="director-changes" id="decision-changes" aria-label="Applied adjustments"></dl>
+            <p id="decision-validation" class="profile-note" hidden></p>
+            <p id="decision-fallback" class="profile-note" hidden></p>
+            <p id="decision-effect" class="profile-note" hidden></p>
+            <p id="decision-error" class="profile-note" hidden></p>
+          </div>
+        </section>
+
+        <section class="director-block" aria-labelledby="profile-title">
+          <h3 id="profile-title">Steering profile</h3>
+          <div class="profile-heading">
+            <strong id="profile-version">—</strong>
+            <span id="profile-source">Waiting for profile</span>
+          </div>
+          <dl>
+            <div><dt>Voice</dt><dd id="profile-voice">—</dd></div>
+            <div><dt>Pace</dt><dd id="profile-pace">—</dd></div>
+            <div><dt>Upsell level</dt><dd id="profile-upsell">—</dd></div>
+            <div id="profile-base-row" hidden><dt>Base dials</dt><dd id="profile-base"></dd></div>
+            <div id="profile-emotions-row" hidden><dt>Emotions</dt><dd id="profile-emotions"></dd></div>
+            <div><dt>Model</dt><dd id="model">—</dd></div>
+          </dl>
+          <p id="profile-change" role="status" hidden></p>
+          <p class="profile-note">The café loads the active profile before each reply.</p>
+        </section>
+
+        <section class="director-block" aria-labelledby="last-steering-title">
+          <h3 id="last-steering-title">Last live reply</h3>
+          <p class="profile-note" id="last-steering-empty">Send a message to see which settings the café uses.</p>
+          <dl id="last-steering" hidden>
+            <div><dt>Profile used</dt><dd id="last-steering-version">—</dd></div>
+            <div><dt>Voice</dt><dd id="last-steering-voice">—</dd></div>
+            <div><dt>Pace</dt><dd id="last-steering-pace">—</dd></div>
+            <div><dt>Upsell level</dt><dd id="last-steering-upsell">—</dd></div>
+            <div><dt>Reply dials</dt><dd id="last-steering-dials">—</dd></div>
+            <div><dt>Output</dt><dd id="last-steering-audio">—</dd></div>
+            <div id="last-audio-dials-row" hidden><dt>Voice dials</dt><dd id="last-audio-dials"></dd></div>
+          </dl>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

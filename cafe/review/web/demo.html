@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Café counter demo · Adaptive Cafe</title>
+  <link rel="stylesheet" href="/assets/demo.css">
+  <script src="/assets/demo.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/demo">Adaptive Cafe</a>
+      <nav aria-label="Cafe views">
+        <a href="/live">Talk to the café</a>
+        <a href="/demo" aria-current="page">Simulation</a>
+        <a href="/">Database</a>
+      </nav>
+      <span class="connection" id="connection" role="status">Connecting</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="page-heading">
+      <div>
+        <h1>Café counter</h1>
+        <p>See how the café agent serves the same customer before and after a steering review.</p>
+      </div>
+      <span class="mode-label">Synthetic customers</span>
+    </div>
+
+    <form id="controls" class="controls" aria-label="Configure the café simulation">
+      <label class="field">Customer
+        <select id="scenario" required disabled></select>
+      </label>
+      <label class="field">Drink
+        <select id="drink" required disabled></select>
+      </label>
+      <label class="field" id="reviewer-field" hidden>Reviewer
+        <select id="reviewer">
+          <option value="rule">Local rules</option>
+          <option value="external">External agent</option>
+        </select>
+      </label>
+      <label class="field" id="dialogue-field" hidden>Dialogue
+        <select id="dialogue" aria-describedby="dialogue-description">
+          <option value="rule">Scripted simulation</option>
+          <option value="llm">AI-generated dialogue</option>
+        </select>
+      </label>
+      <label class="field" id="playback-field" hidden>Playback
+        <select id="playback">
+          <option value="text">Text only</option>
+          <option value="deepgram" disabled>Deepgram voices</option>
+        </select>
+      </label>
+      <button id="run" type="submit" disabled>Run simulation <span aria-hidden="true">→</span></button>
+      <p class="scenario-description" id="scenario-description"></p>
+      <p class="dialogue-description" id="dialogue-description" hidden>AI mode rephrases one conversation per trial. Six simulated orders determine each trial's results.</p>
+      <p class="audio-notice" id="audio-notice" role="status" hidden></p>
+      <p class="error" id="error" role="alert" hidden></p>
+    </form>
+    <audio id="audio-player" preload="auto" hidden></audio>
+
+    <div class="stage" aria-label="Simulation results">
+      <section class="panel trial" id="baseline" data-state="waiting" aria-labelledby="baseline-title">
+        <header class="panel-header">
+          <div>
+            <p class="panel-label">BEFORE REVIEW</p>
+            <h2 id="baseline-title">Baseline order</h2>
+          </div>
+          <span class="profile" data-profile hidden></span>
+        </header>
+        <div class="profile-settings" data-settings hidden></div>
+        <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
+        <div class="chat" data-chat role="log" aria-label="Baseline conversation" tabindex="0">
+          <p class="empty">Choose a customer and drink to see the first conversation.</p>
+        </div>
+        <div class="result" data-result hidden></div>
+      </section>
+
+      <section class="panel review" id="review" data-state="waiting" aria-labelledby="review-title">
+        <header class="panel-header">
+          <div>
+            <p class="panel-label">BETWEEN TRIALS</p>
+            <h2 id="review-title">Steering review</h2>
+          </div>
+        </header>
+        <div class="review-body" id="review-body" aria-live="polite">
+          <p class="empty">The reviewer checks the first trial and can adjust the profile for the next order.</p>
+        </div>
+      </section>
+
+      <section class="panel trial" id="updated" data-state="waiting" aria-labelledby="updated-title">
+        <header class="panel-header">
+          <div>
+            <p class="panel-label">AFTER REVIEW</p>
+            <h2 id="updated-title">Follow-up order</h2>
+          </div>
+          <span class="profile" data-profile hidden></span>
+        </header>
+        <div class="profile-settings" data-settings hidden></div>
+        <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
+        <div class="chat" data-chat role="log" aria-label="Follow-up conversation" tabindex="0">
+          <p class="empty">The same customer returns with the same order under the new profile.</p>
+        </div>
+        <div class="result" data-result hidden></div>
+      </section>
+    </div>
+    <p id="summary" class="summary" role="status" hidden></p>
+  </main>
+</body>
+</html>

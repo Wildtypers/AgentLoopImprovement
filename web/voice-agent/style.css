@@ -1,0 +1,16 @@
+main { gap: 20px; }
+
+.stage { position: relative; display: flex; flex-direction: column; align-items: center; }
+#orb { width: min(380px, 82vw, 42vh); height: min(380px, 82vw, 42vh); margin-top: -30px; }
+.under-orb { margin-top: -34px; display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 52px; }
+
+#pipe { margin-top: 6px; }
+
+.controls {
+    position: relative; z-index: 3;
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    padding: 18px 16px 24px;
+}
+.buttons { display: grid; grid-template-columns: 46px 72px 46px; align-items: center; gap: 22px; }
+.ghost:disabled { opacity: .3; cursor: default; }
+#typing { width: min(460px, 100%); }
