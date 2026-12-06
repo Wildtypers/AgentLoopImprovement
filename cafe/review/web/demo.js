@@ -420,6 +420,13 @@ function connect() {
     if (socket !== connection) return;
     const event = JSON.parse(data);
     if (event.type === 'ready') {
+      if (!Number.isFinite(event.satisfaction_floor)) {
+        receivedConclusion = true;
+        configured = false;
+        fail('Restart the café server, then refresh this page to load the updated simulation.');
+        connection.close();
+        return;
+      }
       configure(event);
       return;
     }
