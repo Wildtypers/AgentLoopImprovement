@@ -101,7 +101,7 @@ def _snapshot(path: Path, status: Mapping[str, Any]) -> dict:
     return state
 
 
-def create_app(db_path: str | Path, status: Mapping[str, Any] | None = None) -> Starlette:
+def create_app(db_path: str | Path, status: Mapping[str, Any] | None = None, review_mode: str = "rule") -> Starlette:
     """Create the dashboard with the runner's optional live status mapping."""
     path = Path(db_path).resolve()
     status = status if status is not None else {}
@@ -137,7 +137,7 @@ def create_app(db_path: str | Path, status: Mapping[str, Any] | None = None) -> 
         Route("/demo", demo),
         Route("/api/state", state),
         Route("/api/live/director", director),
-        WebSocketRoute("/ws/live", live_socket(path)),
+        WebSocketRoute("/ws/live", live_socket(path, review_mode)),
         WebSocketRoute("/ws/demo", demo_socket),
         Mount("/assets", StaticFiles(directory=WEB), name="assets"),
     ])

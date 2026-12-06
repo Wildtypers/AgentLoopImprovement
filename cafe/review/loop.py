@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from cafe.store import Store
 
 
+log = logging.getLogger(__name__)
 NOISE_MARGIN = 0.02
 ORDERS_PER_DAY = 40
 MAX_CONCURRENT_ORDERS = 2
@@ -60,11 +62,15 @@ def _rebase_changes(current: Profile, proposed: Profile, base: Profile) -> dict:
     return changes
 
 
-async def review_trial(store: Store, summary: TrialSummary, profile: Profile, mode: str) -> None:
-    proposal = dict(await propose(store, summary.trial_id, mode=mode))
+async def review_trial(store: Store, summary: TrialSummary, profile: Profile, mode: str,
+                       source: str | None = None) -> None:
+    source = source or store.trial_source(summary.trial_id)
+    proposal = dict(await propose(store, summary.trial_id, mode=mode, source=source))
     input_summary = proposal.pop("input_summary", {})
+    log.info("Reviewed %s trial %s with the %s reviewer (requested %s).",
+             source, summary.trial_id, proposal.get("source", mode), mode)
     new_profile, report = validate(proposal, profile)
-    valid_trials = [trial for trial in store.trials() if trial.valid]
+    valid_trials = [trial for trial in store.trials(source) if trial.valid]
     best_trial = max(valid_trials, key=lambda trial: trial.objective, default=None)
 
     if best_trial is not None and best_trial.objective - summary.objective > NOISE_MARGIN + 1e-10:

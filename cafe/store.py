@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS trials (
     closed_at TEXT
 );
 CREATE INDEX IF NOT EXISTS trials_by_day ON trials(day, id);
+CREATE INDEX IF NOT EXISTS trials_by_source ON trials(source, closed_at);
 
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
@@ -99,9 +100,9 @@ def _trial_summary(row: sqlite3.Row) -> TrialSummary:
 
 
 class Store:
-    def __init__(self, path: str = "cafe.db", menu: dict | None = None):
+    def __init__(self, path: str = "cafe.db", menu: dict | None = None, timeout: float = 5.0):
         self.menu = load_menu() if menu is None else menu
-        self.conn = sqlite3.connect(path)
+        self.conn = sqlite3.connect(path, timeout=timeout)
         try:
             self.conn.row_factory = sqlite3.Row
             self.conn.execute("PRAGMA foreign_keys = ON")
@@ -176,23 +177,56 @@ class Store:
     def close_trial(self, trial_id: int) -> TrialSummary:
         with self.conn:
             self.conn.execute("BEGIN IMMEDIATE")
-            row = self.conn.execute(f"SELECT {_TRIAL_COLUMNS}, closed_at FROM trials WHERE id = ?",
-                                    (trial_id,)).fetchone()
-            if row is None:
-                raise LookupError(f"No trial with ID {trial_id}.")
-            if row["closed_at"] is not None:
-                return _trial_summary(row)
-            orders = [order for order, _, _ in self._orders(trial_id)]
-            summary = daily_summary(orders, self.menu, trial_id, row["day"], row["weight_version_id"])
-            self.conn.execute(f"""
-                UPDATE trials SET n_orders = ?, mean_profit = ?, mean_sat = ?, objective = ?, valid = ?,
-                                  closed_at = {_NOW} WHERE id = ?
-            """, (summary.n_orders, summary.mean_profit, summary.mean_sat, summary.objective, summary.valid, trial_id))
-            return summary
+            return self._close_trial(trial_id)
 
-    def trials(self) -> list[TrialSummary]:
-        rows = self.conn.execute(f"SELECT {_TRIAL_COLUMNS} FROM trials WHERE closed_at IS NOT NULL ORDER BY day, id")
+    def _close_trial(self, trial_id: int) -> TrialSummary:
+        row = self.conn.execute(f"SELECT {_TRIAL_COLUMNS}, closed_at FROM trials WHERE id = ?",
+                                (trial_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"No trial with ID {trial_id}.")
+        if row["closed_at"] is not None:
+            return _trial_summary(row)
+        orders = [order for order, _, _ in self._orders(trial_id)]
+        summary = daily_summary(orders, self.menu, trial_id, row["day"], row["weight_version_id"])
+        self.conn.execute(f"""
+            UPDATE trials SET n_orders = ?, mean_profit = ?, mean_sat = ?, objective = ?, valid = ?,
+                              closed_at = {_NOW} WHERE id = ?
+        """, (summary.n_orders, summary.mean_profit, summary.mean_sat, summary.objective, summary.valid, trial_id))
+        return summary
+
+    def open_live_trial(self, weight_version_id: int) -> int:
+        """Return the open live trial for a version, closing live trials left open for other versions."""
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            stale = self.conn.execute(
+                "SELECT id FROM trials WHERE source = 'live' AND closed_at IS NULL AND weight_version_id <> ?",
+                (weight_version_id,)).fetchall()
+            for row in stale:
+                self._close_trial(row["id"])
+            row = self.conn.execute(
+                "SELECT id FROM trials WHERE source = 'live' AND closed_at IS NULL AND weight_version_id = ? "
+                "ORDER BY id LIMIT 1", (weight_version_id,)).fetchone()
+            if row is not None:
+                return row["id"]
+            day = self.conn.execute("SELECT COALESCE(MAX(day), 1) FROM trials").fetchone()[0]
+            cursor = self.conn.execute("INSERT INTO trials (day, weight_version_id, source) VALUES (?, ?, 'live')",
+                                       (day, weight_version_id))
+            return cursor.lastrowid
+
+    def order_count(self, trial_id: int) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM orders WHERE trial_id = ?", (trial_id,)).fetchone()[0]
+
+    def trials(self, source: str | None = None) -> list[TrialSummary]:
+        where = "closed_at IS NOT NULL" + (" AND source = ?" if source is not None else "")
+        rows = self.conn.execute(f"SELECT {_TRIAL_COLUMNS} FROM trials WHERE {where} ORDER BY day, id",
+                                 (source,) if source is not None else ())
         return [_trial_summary(row) for row in rows]
+
+    def trial_source(self, trial_id: int) -> str:
+        row = self.conn.execute("SELECT source FROM trials WHERE id = ?", (trial_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"No trial with ID {trial_id}.")
+        return row["source"]
 
     def orders(self, trial_id: int) -> list[tuple[OrderResult, float, float]]:
         with self.conn:

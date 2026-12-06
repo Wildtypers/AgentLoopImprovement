@@ -26,8 +26,9 @@ from kit import llm
 from kit.stt import Ears
 
 from .demo_audio import DemoAudio
-from .live_order import LiveOrder
+from .live_order import LiveOrder, items_prompt
 from .live_provider import MANAGED_MODEL, managed_reply
+from .live_record import LiveRecorder
 from .loop import initial_profile
 
 
@@ -70,14 +71,19 @@ def _key_rejected(error: APIStatusError) -> bool:
 
 
 class _LiveCafe:
-    def __init__(self, socket: WebSocket, path: Path):
+    def __init__(self, socket: WebSocket, path: Path, recorder: LiveRecorder | None = None):
         self.socket = socket
         self.path = path
+        self.recorder = recorder
         self.menu = load_menu()
         self.profile = initial_profile()
         self.profile_source: ProfileSource = "initial"
         self.profile_id: int | None = None
         self.order = LiveOrder()
+        self.order_profile_id: int | None = None  # version that spoke this order's latest reply
+        self.utterances: list[Utterance] = []      # full transcript; history below is trimmed
+        self._saved = False
+        self._save_tasks: set[asyncio.Task] = set()
         self.history: deque[dict[str, str]] = deque(maxlen=HISTORY_MESSAGES)
         self.rng = Random()
         self.deepgram_key = os.environ.get("DEEPGRAM_API_KEY", "").strip()
@@ -242,6 +248,10 @@ class _LiveCafe:
                 await self.error("llm", "The café agent returned an empty reply. Try again.")
             else:
                 self.history.extend((user_message, {"role": "assistant", "content": line.text}))
+                self.utterances.extend((Utterance("customer", text), line))
+                self.order_profile_id = self.profile_id
+                if self.order.phase == "closed":
+                    self._schedule_save()
                 steering = {"profile_id": self.profile_id, "voice": profile.voice, "pace": profile.pace,
                             "upsell_level": profile.upsell_level}
                 await self.send("reply", text=line.text, dials=line.dials, profile_version=profile.version, steering=steering)
@@ -267,9 +277,40 @@ class _LiveCafe:
             await self.error("llm", "The café agent could not finish this reply. Try again.")
         await self.send("done")
 
-    async def generate(self, prompt: str, user_message: dict[str, str]) -> str:
+    def _schedule_save(self) -> None:
+        """Save the finished order in the background so the reply path never waits."""
+        if self._saved:
+            return
+        self._saved = True
+        task = asyncio.create_task(self._save(self.order, list(self.utterances), self.order_profile_id))
+        self._save_tasks.add(task)
+        task.add_done_callback(self._save_tasks.discard)
+
+    async def _save(self, order: LiveOrder, utterances: list[Utterance], profile_id: int | None) -> None:
+        if self.recorder is None or profile_id is None or not any(line.speaker == "customer" for line in utterances):
+            return
+        try:
+            if order.reached_checkout:
+                await self._extract_items(order, utterances)
+            await self.recorder.record(order.to_result(utterances), profile_id)
+        except Exception as error:
+            log.warning("Live order could not be recorded (%s)", type(error).__name__)
+
+    async def _extract_items(self, order: LiveOrder, utterances: list[Utterance]) -> None:
+        transcript = "\n".join(f"{line.speaker}: {line.text[:MAX_INPUT_CHARS]}" for line in utterances)
+        try:
+            async with asyncio.timeout(REPLY_TIMEOUT):
+                text = await self.generate(items_prompt(self.menu), {"role": "user", "content": transcript},
+                                           history=())
+        except Exception as error:
+            log.warning("Live order items could not be extracted (%s)", type(error).__name__)
+            return
+        order.record_items(text, self.menu)
+
+    async def generate(self, prompt: str, user_message: dict[str, str], history=None) -> str:
+        history = list(self.history if history is None else history)
         if not self.use_managed_model:
-            messages = [{"role": "system", "content": prompt}, *self.history, user_message]
+            messages = [{"role": "system", "content": prompt}, *history, user_message]
             try:
                 async with llm.client() as client, asyncio.timeout(REPLY_TIMEOUT):
                     result = await client.with_options(max_retries=0).chat.completions.create(
@@ -283,7 +324,7 @@ class _LiveCafe:
             else:
                 return (result.choices[0].message.content or "") if result.choices else ""
 
-        return await managed_reply(self.deepgram_key, prompt, list(self.history), user_message["content"])
+        return await managed_reply(self.deepgram_key, prompt, history, user_message["content"])
 
     async def speak(self, line: Utterance, profile: Profile) -> None:
         if not self.voice_available:
@@ -319,8 +360,11 @@ class _LiveCafe:
     async def reset(self) -> None:
         ears = self.detach_mic()
         await self.cancel_reply()
+        self._schedule_save()  # A new order abandons this one; before checkout it is a walk-out.
         self.history.clear()
         self.order = LiveOrder()
+        self.utterances = []
+        self._saved = False
         self.quiet_until = monotonic() + ECHO_TAIL_SECONDS
         await self.send("reset", order=self.order.snapshot())
         if ears is not None:
@@ -330,6 +374,8 @@ class _LiveCafe:
     async def close(self) -> None:
         self._closed = True
         await self.cancel_reply()
+        self._schedule_save()  # A disconnect before checkout is a walk-out.
+        saves = tuple(self._save_tasks)
         callbacks = tuple(self._mic_tasks)
         for task in callbacks:
             task.cancel()
@@ -337,11 +383,15 @@ class _LiveCafe:
         await self.close_mic()
         if self.voice is not None:
             await self.voice.close()
+        if saves:
+            # Finish the write even if the server cancels this handler.
+            await asyncio.shield(asyncio.gather(*saves, return_exceptions=True))
 
 
-def live_socket(db_path: str | Path):
+def live_socket(db_path: str | Path, review_mode: str = "rule"):
     """Build the WebSocket route for a local live cafe session."""
     path = Path(db_path).resolve()
+    recorder = LiveRecorder(path, review_mode)
 
     async def endpoint(socket: WebSocket) -> None:
         scheme = "https" if socket.url.scheme == "wss" else "http"
@@ -351,7 +401,7 @@ def live_socket(db_path: str | Path):
             return
 
         await socket.accept()
-        session = _LiveCafe(socket, path)
+        session = _LiveCafe(socket, path, recorder)
         try:
             await session.start()
             while True:
@@ -367,4 +417,5 @@ def live_socket(db_path: str | Path):
         finally:
             await session.close()
 
+    endpoint.recorder = recorder
     return endpoint

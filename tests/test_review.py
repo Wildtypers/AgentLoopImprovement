@@ -106,8 +106,11 @@ class FakeStore:
         self.summaries.append(summary)
         return summary
 
-    def trials(self):
+    def trials(self, source=None):
         return list(self.summaries)
+
+    def trial_source(self, trial_id):
+        return "synthetic"
 
     def orders(self, trial_id):
         return list(self.order_rows[trial_id])
@@ -318,7 +321,7 @@ def test_reroutes_to_best_profile_only_outside_noise_margin(monkeypatch, pool, o
         assert profile == current
         return order(persona.id)
 
-    async def propose(store, trial_id, mode="rule"):
+    async def propose(store, trial_id, mode="rule", **_options):
         return {"changes": {"pace": 1.4}, "rationale": "Try a different pace", "input_summary": {"day": 2}}
 
     monkeypatch.setattr(loop, "simulate_order", simulate_order)
@@ -347,7 +350,7 @@ class FakeSqliteStore:
                     id INTEGER PRIMARY KEY, profile_json TEXT, review_id INTEGER, status TEXT
                 );
                 CREATE TABLE IF NOT EXISTS trials (
-                    id INTEGER PRIMARY KEY, day INTEGER, weight_version_id INTEGER, closed_at TEXT,
+                    id INTEGER PRIMARY KEY, day INTEGER, weight_version_id INTEGER, source TEXT, closed_at TEXT,
                     n_orders INTEGER, mean_profit REAL, mean_sat REAL, objective REAL, valid INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS orders (
@@ -380,7 +383,8 @@ class FakeSqliteStore:
         return Profile(**json.loads(profile))
 
     def start_trial(self, day, weight_version_id, source="synthetic"):
-        return self.query("INSERT INTO trials (day, weight_version_id) VALUES (?, ?)", day, weight_version_id)
+        return self.query("INSERT INTO trials (day, weight_version_id, source) VALUES (?, ?, ?)",
+                          day, weight_version_id, source)
 
     def add_order(self, trial_id, result):
         return self.query("""
@@ -396,11 +400,15 @@ class FakeSqliteStore:
         """, trial_id, trial_id)
         return next(trial for trial in self.trials() if trial.trial_id == trial_id)
 
-    def trials(self):
+    def trials(self, source=None):
         return [TrialSummary(*row) for row in self.query("""
             SELECT id, day, weight_version_id, n_orders, mean_profit, mean_sat, objective, valid
-            FROM trials WHERE closed_at IS NOT NULL ORDER BY day
-        """)]
+            FROM trials WHERE closed_at IS NOT NULL AND (? IS NULL OR source = ?) ORDER BY day
+        """, source, source)]
+
+    def trial_source(self, trial_id):
+        [(source,)] = self.query("SELECT source FROM trials WHERE id = ?", trial_id)
+        return source
 
     def orders(self, trial_id):
         return [(order(persona_id), 2.0, 0.75) for (persona_id,) in self.query(
@@ -415,6 +423,8 @@ class FakeSqliteStore:
 def test_cli_resumes_persisted_schedule_and_checks_evaluated_versions(monkeypatch, tmp_path, capsys, pool):
     runner = import_module("cafe.run")
     checker = import_module("cafe.check")
+    for key in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     simulated = []
     evaluated_versions = []
     schedules = []
@@ -506,3 +516,122 @@ def test_cli_resumes_persisted_schedule_and_checks_evaluated_versions(monkeypatc
     assert store.query("SELECT day FROM trials ORDER BY day") == [(1,), (2,), (3,)]
     assert "day 3  v3" in capsys.readouterr().out
     assert closed_databases == [str(path)] * 4
+
+
+def _scored_order(dial, rating, persona_id=1):
+    return OrderResult(persona_id, True, 2, rating, [LineItem("latte", 1, 5.25, 2.65)],
+                       [Utterance("cafe", "Hello.", {dial: 0.5}), Utterance("customer", "A latte.")], "fine")
+
+
+def _real_store(tmp_path, profile):
+    from cafe.store import Store
+
+    store = Store(str(tmp_path / "cafe.db"))
+    store.activate(store.add_weight_version(profile))
+    return store
+
+
+def _close(store, orders, source="synthetic", day=1):
+    version_id = store.active_profile()[0]
+    trial_id = store.open_live_trial(version_id) if source == "live" else store.start_trial(day, version_id)
+    for result in orders:
+        store.add_order(trial_id, result)
+    return store.close_trial(trial_id)
+
+
+def test_trials_filter_by_source_and_review_history_stays_within_a_source(tmp_path):
+    review = import_module("cafe.review.propose")
+    profile = Profile(1, emotion_weights={"excited": 0.5}, pace=1.0, upsell_level=0.5)
+    with closing(_real_store(tmp_path, profile)) as store:
+        first_synthetic = _close(store, [_scored_order("excited", 4)], day=1)
+        first_live = _close(store, [_scored_order("excited", 4, None)], "live")
+        second_synthetic = _close(store, [_scored_order("excited", 4)], day=2)
+        second_live = _close(store, [_scored_order("excited", 2, None)], "live")
+
+        assert store.trials("live") == [first_live, second_live]
+        assert store.trials("synthetic") == [first_synthetic, second_synthetic]
+        assert len(store.trials()) == 4
+        assert store.trial_source(second_live.trial_id) == "live"
+
+        proposal = asyncio.run(review.propose(store, second_live.trial_id, mode="rule"))
+        recent = [trial["summary"]["trial_id"] for trial in proposal["input_summary"]["recent_trials"]]
+        assert recent == [first_live.trial_id]
+        assert proposal["input_summary"]["source"] == "live"
+        # Live orders have no persona but still count as review examples.
+        assert proposal["input_summary"]["best_orders"]
+
+        synthetic = asyncio.run(review.propose(store, second_synthetic.trial_id, mode="rule"))
+        assert [trial["summary"]["trial_id"] for trial in synthetic["input_summary"]["recent_trials"]] == [
+            first_synthetic.trial_id,
+        ]
+
+
+def test_rule_reviewer_moves_weight_toward_the_better_scoring_emotion(tmp_path):
+    review = import_module("cafe.review.propose")
+    profile = Profile(1, emotion_weights={"excited": 0.5, "serene": 0.5}, pace=1.0, upsell_level=0.5)
+    with closing(_real_store(tmp_path, profile)) as store:
+        orders = [_scored_order("serene", 5) for _ in range(3)] + [_scored_order("excited", 2) for _ in range(3)]
+        summary = _close(store, orders)
+
+        proposal = asyncio.run(review.propose(store, summary.trial_id, mode="rule"))
+
+    evidence = proposal["input_summary"]["dial_evidence"]
+    assert evidence["serene"]["orders"] == evidence["excited"]["orders"] == 3
+    assert evidence["serene"]["mean_sat"] > evidence["excited"]["mean_sat"]
+    assert proposal["changes"]["emotion_weights"] == pytest.approx({"serene": 0.6, "excited": 0.4})
+    assert "serene orders averaged" in proposal["rationale"] and "vs excited" in proposal["rationale"]
+
+
+def test_rule_reviewer_falls_back_to_hill_climbing_when_data_is_thin(tmp_path):
+    review = import_module("cafe.review.propose")
+    profile = Profile(1, emotion_weights={"excited": 0.5, "serene": 0.5}, pace=1.0, upsell_level=0.5)
+    with closing(_real_store(tmp_path, profile)) as store:
+        orders = [_scored_order("serene", 5) for _ in range(2)] + [_scored_order("excited", 2) for _ in range(2)]
+        summary = _close(store, orders)
+
+        proposal = asyncio.run(review.propose(store, summary.trial_id, mode="rule"))
+
+    plain = review._rule_proposal(profile, None, False)
+    assert proposal["changes"] == plain["changes"]
+    assert proposal["rationale"] == plain["rationale"]
+
+
+def test_llm_mode_saves_cafe_lines_written_by_the_model(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from cafe.menu import load_menu
+    from cafe.sim import make_personas
+    from kit import llm
+
+    loop = import_module("cafe.review.loop")
+    prompts = []
+
+    class StubClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            pass
+
+        @property
+        def chat(self):
+            return SimpleNamespace(completions=self)
+
+        async def create(self, *, model, messages, **_options):
+            system = messages[0]["content"]
+            prompts.append(system)
+            text = "[serene 0.9] Hello from the barista." if system.startswith("You are the friendly barista") else "Sure."
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+
+    monkeypatch.setattr(llm, "client", StubClient)
+    monkeypatch.setattr(llm, "model", lambda: "stub-model")
+    profile = Profile(1, emotion_weights={"serene": 0.5}, pace=1.0, upsell_level=0.5)
+    with closing(_real_store(tmp_path, profile)) as store:
+        summary = asyncio.run(loop.run_day(store, 1, make_personas(5, 1), load_menu(), random.Random(1), "llm",
+                                           orders_per_day=1, review_mode="rule"))
+        [(result, _, _)] = store.orders(summary.trial_id)
+
+    cafe_lines = [line for line in result.utterances if line.speaker == "cafe"]
+    assert cafe_lines
+    assert all(line.text == "Hello from the barista." and line.dials == {"serene": 0.5} for line in cafe_lines)
+    assert any(prompt.startswith("You are the friendly barista") for prompt in prompts)

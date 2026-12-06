@@ -1,5 +1,7 @@
 """Exercise the live cafe protocol with offline provider stand-ins."""
 
+import json
+import time
 from contextlib import closing
 from dataclasses import asdict, replace
 from types import SimpleNamespace
@@ -23,6 +25,8 @@ def providers(monkeypatch):
     monkeypatch.setenv("DEEPGRAM_API_KEY", "mock-deepgram-key")
     completions = []
     replies = []
+    extractions = []
+    items = ['[{"item": "drip_coffee", "qty": 1}]']
     clips = []
     opened_audio = []
     closed_audio = []
@@ -43,6 +47,9 @@ def providers(monkeypatch):
             return SimpleNamespace(completions=self)
 
         async def create(self, *, model, messages, **_options):
+            if messages[0]["content"].startswith("Read the cafe conversation"):
+                extractions.append(messages[-1]["content"])
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=items[0]))])
             completions.append((model, [message.copy() for message in messages]))
             value = replies.pop(0) if replies else "Sure, drip coffee is $3.50."
             if isinstance(value, Exception):
@@ -87,7 +94,7 @@ def providers(monkeypatch):
     monkeypatch.setattr(live.llm, "model", lambda: "mock-cafe-model")
     monkeypatch.setattr(live.DemoAudio, "from_env", staticmethod(make_audio))
     monkeypatch.setattr(live, "Ears", Ears)
-    return SimpleNamespace(completions=completions, replies=replies, clips=clips,
+    return SimpleNamespace(completions=completions, replies=replies, clips=clips, extractions=extractions, items=items,
                            opened_audio=opened_audio, closed_audio=closed_audio, microphones=microphones)
 
 
@@ -108,6 +115,20 @@ def _receive_turn(socket):
 def _event(events, kind):
     [event] = [event for event in events if event["type"] == kind]
     return event
+
+
+def _rows(store, sql, *params):
+    return [tuple(row) for row in store.conn.execute(sql, params)]
+
+
+def _wait_for(store, sql, expected=None, timeout=5.0):
+    """Poll the store while background saves and reviews finish on the app's loop."""
+    deadline = time.monotonic() + timeout
+    while True:
+        value = store.conn.execute(sql).fetchone()[0]
+        if (value if expected is None else value == expected) or time.monotonic() > deadline:
+            return value
+        time.sleep(0.02)
 
 
 def test_live_uses_active_profile_for_each_real_turn_and_keeps_the_db_read_only(tmp_path, providers):
@@ -157,9 +178,12 @@ def test_live_uses_active_profile_for_each_real_turn_and_keeps_the_db_read_only(
             ]
             assert any(message["role"] == "assistant" and "$3.50" in message["content"] for message in history)
 
+        # Leaving mid-order is saved as a walk-out in an open live trial for the version that last spoke.
+        assert _wait_for(store, "SELECT COUNT(*) FROM orders") == 1
+        assert _rows(store, "SELECT source, weight_version_id, closed_at FROM trials") == [("live", second_id, None)]
+        assert _rows(store, "SELECT completed, rating, turns FROM orders") == [(0, None, 4)]
         assert store.active_profile()[1] == second
         assert store.conn.execute("SELECT COUNT(*) FROM weight_versions").fetchone()[0] == 2
-        assert store.conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
         assert store.trials() == []
     assert providers.closed_audio == providers.opened_audio
 
@@ -339,3 +363,102 @@ def test_live_skips_feedback_question_when_customer_is_already_happy(tmp_path, p
         assert "?" not in reply
         assert "pastry" not in reply
     assert len(providers.completions) == 1
+
+
+def _complete_order(socket, providers, feedback="No, I'm not happy with my order."):
+    providers.replies[:] = ["CONTINUE | [excited 0.9] One drip coffee is $3.50.",
+                            "CHECKOUT | One drip coffee comes to $3.50."]
+    for text in ("One drip coffee, please.", "That's all.", feedback):
+        socket.send_json({"type": "text", "text": text, "audio": False})
+        events = _receive_turn(socket)
+    assert _event(events, "order")["phase"] == "closed"
+    return events
+
+
+def _new_order(socket):
+    socket.send_json({"type": "reset"})
+    assert socket.receive_json()["type"] == "reset"
+
+
+def test_live_orders_are_saved_reviewed_and_steer_the_next_reply(tmp_path, providers, monkeypatch):
+    monkeypatch.setenv("LIVE_REVIEW_EVERY", "3")
+    path = tmp_path / "cafe.db"
+    profile = Profile(1, emotion_weights={"excited": 0.8}, pace=1.3, upsell_level=0.9)
+    with closing(Store(str(path))) as store, TestClient(_app(path)) as client:
+        version_id = store.add_weight_version(profile)
+        store.activate(version_id)
+        with client.websocket_connect("/ws/live") as socket:
+            assert socket.receive_json()["type"] == "ready"
+            for _ in range(3):
+                _complete_order(socket, providers)
+                _new_order(socket)
+
+            new_id = _wait_for(
+                store, f"SELECT COALESCE(MAX(id), 0) FROM weight_versions WHERE status = 'active' AND id <> {version_id}")
+            assert new_id
+            assert _rows(store, "SELECT COUNT(*) FROM reviews") == [(1,)]
+
+            [(trial_id, source, n_orders)] = _rows(
+                store, "SELECT id, source, n_orders FROM trials WHERE closed_at IS NOT NULL")
+            assert (source, n_orders) == ("live", 3)
+            assert _rows(store, "SELECT persona_id, completed, rating FROM orders") == [(None, 1, 2)] * 3
+            assert _rows(store, "SELECT item, qty, price, was_upsell FROM order_items") == [("drip_coffee", 1, 3.5, 0)] * 3
+            cafe_dials = {dials for (dials,) in _rows(store, "SELECT dials_json FROM utterances WHERE speaker = 'cafe'")}
+            assert '{"excited": 0.8}' in cafe_dials
+            assert len(providers.extractions) == 3
+            assert "customer: One drip coffee, please." in providers.extractions[0]
+
+            [(rationale, proposal)] = _rows(store, "SELECT rationale, proposal_json FROM reviews")
+            assert "excited orders averaged 0.45 sat" in rationale
+            assert json.loads(proposal)["source"] == "rule"
+            new_profile = store.active_profile()[1]
+            assert new_profile.emotion_weights["serene"] > 0
+            assert new_profile.emotion_weights["excited"] < 0.8
+
+            providers.replies[:] = ["CONTINUE | One latte is $5.25."]
+            socket.send_json({"type": "text", "text": "One latte, please.", "audio": False})
+            reply = _event(_receive_turn(socket), "reply")
+            assert reply["steering"]["profile_id"] == new_id
+            assert reply["profile_version"] == new_profile.version
+
+
+def test_live_profile_change_closes_the_old_live_trial(tmp_path, providers, monkeypatch):
+    monkeypatch.setenv("LIVE_REVIEW_EVERY", "5")
+    path = tmp_path / "cafe.db"
+    first = Profile(1, emotion_weights={"excited": 0.8})
+    second = replace(first, version=2, emotion_weights={"serene": 0.5})
+    with closing(Store(str(path))) as store, TestClient(_app(path)) as client:
+        first_id = store.add_weight_version(first)
+        store.activate(first_id)
+        with client.websocket_connect("/ws/live") as socket:
+            assert socket.receive_json()["type"] == "ready"
+            _complete_order(socket, providers, "Yes, I'm happy with my order.")
+            assert _wait_for(store, "SELECT COUNT(*) FROM orders") == 1
+            _new_order(socket)
+
+            second_id = store.add_weight_version(second)
+            store.activate(second_id)
+            _complete_order(socket, providers, "Yes, I'm happy with my order.")
+            assert _wait_for(store, "SELECT COUNT(*) FROM orders", 2) == 2
+
+        assert _rows(store, "SELECT weight_version_id, source, closed_at IS NOT NULL, n_orders FROM trials ORDER BY id") == [
+            (first_id, "live", 1, 1), (second_id, "live", 0, 0),
+        ]
+        assert _rows(store, "SELECT weight_version_id, rating FROM orders ORDER BY id") == [(first_id, 5), (second_id, 5)]
+        assert _rows(store, "SELECT COUNT(*) FROM reviews") == [(0,)]
+
+
+def test_live_new_order_before_checkout_is_a_walkout(tmp_path, providers):
+    path = tmp_path / "cafe.db"
+    with closing(Store(str(path))) as store, TestClient(_app(path)) as client:
+        store.activate(store.add_weight_version(Profile(1, emotion_weights={"excited": 0.8})))
+        with client.websocket_connect("/ws/live") as socket:
+            assert socket.receive_json()["type"] == "ready"
+            socket.send_json({"type": "text", "text": "One latte, please.", "audio": False})
+            _receive_turn(socket)
+            _new_order(socket)
+            assert _wait_for(store, "SELECT COUNT(*) FROM orders") == 1
+            assert _rows(store, "SELECT completed, rating, profit, sat, review_text FROM orders") == [
+                (0, None, 0.0, 0.0, "One latte, please."),
+            ]
+            assert providers.extractions == []

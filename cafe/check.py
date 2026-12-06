@@ -47,7 +47,7 @@ def _evaluate(path):
         days = connection.execute("""
             SELECT t.day, t.objective, v.profile_json
             FROM trials AS t JOIN weight_versions AS v ON v.id = t.weight_version_id
-            WHERE t.closed_at IS NOT NULL ORDER BY t.day, t.id
+            WHERE t.closed_at IS NOT NULL AND t.source = 'synthetic' ORDER BY t.day, t.id
         """).fetchall()
 
     results = []

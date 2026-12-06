@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import math
 import os
 import sqlite3
@@ -72,6 +73,7 @@ def _latest_trial(connection):
         FROM trials AS t
         LEFT JOIN reviews AS r ON r.id = (SELECT MAX(id) FROM reviews WHERE trial_id = t.id)
         LEFT JOIN weight_versions AS w ON w.review_id = r.id
+        WHERE t.source = 'synthetic'
         ORDER BY t.day DESC, t.id DESC, w.id DESC LIMIT 1
     """).fetchone()
 
@@ -162,7 +164,8 @@ async def _serve(args, status):
 
     from cafe.review.dashboard import create_app
 
-    server = uvicorn.Server(uvicorn.Config(create_app(args.db, status), host="127.0.0.1", port=args.port,
+    app = create_app(args.db, status, review_mode=args.review_mode)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port,
                                            log_level="warning"))
     print(f"Cafe dashboard at http://127.0.0.1:{args.port}", flush=True)
     if args.dashboard_only:
@@ -189,6 +192,13 @@ async def _serve(args, status):
     finally:
         server.should_exit = True
         await asyncio.gather(serve_task, return_exceptions=True)
+
+
+def _default_review_mode(mode):
+    """Use the LLM reviewer when a key is configured; it falls back to the rule reviewer on failure."""
+    from kit.llm import LLM_KEYS
+
+    return "llm" if any(os.environ.get(key, "").strip() for key in LLM_KEYS) else mode
 
 
 def main(argv=None):
@@ -223,8 +233,10 @@ def main(argv=None):
     if not math.isfinite(args.day_hours) or args.day_hours < 0:
         parser.error("--day-hours must be a finite nonnegative number")
 
-    args.review_mode = args.review_mode or args.mode
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+    args.review_mode = args.review_mode or _default_review_mode(args.mode)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("cafe").info("Reviews use the %s reviewer by default.", args.review_mode)
     status = {"phase": "starting", "review_mode": args.review_mode, "orders_per_day": args.orders}
     try:
         if args.dashboard_only:

@@ -25,6 +25,14 @@ py -3.12 -m venv .venv
 
 Keep PowerShell open while you use the app. Press `Ctrl+C` to stop it. For timed simulations and review options, see the [Adaptive Café guide](cafe/review/README.md).
 
+**How often the reviewer runs.** With `--serve`, a simulated day lasts **24 wall-clock hours** unless you pass `--day-hours`, and the reviewer only runs when a day ends. To watch the loop update a profile in about a minute, shorten the day:
+
+```powershell
+.\.venv\Scripts\python.exe -m cafe.run --serve --days 3 --orders 12 --day-hours 0.02 --db cafe.db
+```
+
+Live orders from `/live` follow a separate schedule. Their trial is reviewed after every `LIVE_REVIEW_EVERY` saved orders (default `5`; set it in `.env` or the shell).
+
 ## Get your keys
 
 | Step | What | Get it at | Put it in `.env` as |
