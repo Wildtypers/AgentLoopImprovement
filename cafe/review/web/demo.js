@@ -10,6 +10,9 @@ const audioPlayer = document.getElementById('audio-player');
 const audioNotice = document.getElementById('audio-notice');
 const runButton = document.getElementById('run');
 const status = document.getElementById('connection');
+const architecture = document.getElementById('architecture');
+const architectureStatus = document.getElementById('architecture-status');
+const architectureSteps = Array.from(architecture?.querySelectorAll('[data-step]') || []);
 const error = document.getElementById('error');
 const comparison = document.getElementById('comparison');
 const scoreGuide = document.getElementById('score-guide');
@@ -19,6 +22,7 @@ const trialProgress = document.getElementById('trial-progress');
 const summary = document.getElementById('summary');
 const review = document.getElementById('review');
 const reviewBody = document.getElementById('review-body');
+const reviewSelection = document.getElementById('review-selection');
 const stages = {baseline: document.getElementById('baseline'), winner: document.getElementById('winner')};
 const scoredTrials = new Map();
 const money = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
@@ -61,6 +65,25 @@ function profileSettings(profile) {
 function setStatus(text, state) {
   status.textContent = text;
   status.dataset.state = state;
+}
+
+function setArchitectureStage(stage, message) {
+  if (!architecture || !architectureStatus) return;
+  if (architecture.dataset.stage === stage && architectureStatus.textContent === message) return;
+
+  architecture.dataset.stage = stage;
+  architectureStatus.textContent = message;
+  const currentStep = {score: 'director', replay: 'agent'}[stage] || stage;
+  const active = architectureSteps.findIndex((step) => step.dataset.step === currentStep);
+  architectureSteps.forEach((step, index) => {
+    step.removeAttribute('aria-current');
+    if (stage === 'complete') step.dataset.state = 'complete';
+    else if (index === active) {
+      step.dataset.state = 'active';
+      step.setAttribute('aria-current', 'step');
+    } else if (index < active || stage === 'replay') step.dataset.state = 'seen';
+    else delete step.dataset.state;
+  });
 }
 
 function controls() {
@@ -157,6 +180,7 @@ async function playUtterance(event, message, current) {
 }
 
 function resetStage() {
+  setArchitectureStage('customer', 'Preparing the baseline trial');
   scoredTrials.clear();
   scoreRows.replaceChildren();
   scoreScroll.hidden = true;
@@ -172,7 +196,8 @@ function resetStage() {
     stage.querySelector('[data-result]').hidden = true;
   }
   review.dataset.state = 'waiting';
-  reviewBody.replaceChildren(element('p', 'The reviewer will inspect the baseline trial.', 'empty'));
+  reviewBody.replaceChildren(element('p', 'The Director reviews the baseline outcomes after the Café subagent serves the order.', 'empty'));
+  clearSelection();
   summary.hidden = true;
 }
 
@@ -188,16 +213,25 @@ function startTrial({slot, day, profile, orders_per_day: ordersPerTrial}) {
   if (dialogueControl.value === 'rule') showDialogue({slot, source: 'rule'});
   stage.querySelector('[data-chat]').replaceChildren();
   if (slot === 'baseline') {
+    setArchitectureStage('customer', `Baseline running · ${ordersPerTrial} matched orders`);
     scoreGuide.textContent = `Each trial uses the same ${ordersPerTrial} simulated orders. The objective balances profit and satisfaction. Trials that reach ${percent.format(satisfactionFloor)} satisfaction rank first.`;
     trialProgress.textContent = 'Showing the baseline conversation…';
     setStatus('Baseline running', 'active');
   } else {
-    const {row} = scoredTrials.get(day);
+    setArchitectureStage('director', day === 1
+      ? 'Director kept the starting profile'
+      : `Director applied profile v${profile.version} to the Café subagent`);
+    const selection = scoredTrials.get(day);
+    showSelection(scoredTrials.get(1), selection);
+    review.dataset.state = 'complete';
+    const {row} = selection;
     row.dataset.selected = 'true';
     const link = element('a', 'Selected order', 'selected-trial');
     link.href = '#winner';
     row.cells[0].append(link);
-    trialProgress.textContent = day === 1 ? 'Showing the baseline as the selected profile.' : `Showing the conversation from trial ${day}.`;
+    trialProgress.textContent = day === 1
+      ? 'Showing the Café subagent with its starting profile.'
+      : `Showing the Café subagent with the Director’s selected profile from trial ${day}.`;
     setStatus('Selected order', 'active');
   }
 }
@@ -221,9 +255,13 @@ function addUtterance({slot, speaker, text, dials, audio_voice: voice}) {
   const chat = stages[slot].querySelector('[data-chat]');
   const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 45;
   const customer = speaker === 'customer';
+  if (!customer) {
+    if (slot === 'baseline') setArchitectureStage('agent', 'Café subagent serves with the starting profile');
+    else setArchitectureStage('replay', 'Café subagent serves again with the selected profile');
+  }
   const message = element('div', undefined, customer ? 'message customer' : 'message');
   const heading = element('div', undefined, 'speaker-row');
-  heading.append(element('span', customer ? 'Customer' : 'Café agent', 'speaker'));
+  heading.append(element('span', customer ? 'Customer' : 'Café subagent', 'speaker'));
   if (voice) heading.append(element('span', voice, 'voice'));
   message.append(heading, element('p', text));
   const activeDials = Object.entries(dials || {}).filter(([, gain]) => gain > 0);
@@ -262,30 +300,76 @@ function showResult({slot, order, summary: trial, completed_orders: completed}) 
   result.append(metrics);
   result.hidden = false;
   if (slot === 'baseline') {
+    setArchitectureStage('score', 'Director received the baseline outcomes');
     review.dataset.state = 'running';
-    trialProgress.textContent = 'Reviewing the baseline profile…';
+    trialProgress.textContent = 'Director reviewing the baseline profile…';
     setStatus('Reviewing baseline', 'active');
-    reviewBody.replaceChildren(element('p', 'Reviewing the baseline trial.', 'empty'));
+    const evidence = `${completed}/${trial.n_orders} orders completed · ${percent.format(trial.mean_sat)} satisfaction`;
+    reviewBody.replaceChildren(element('p', `Baseline evidence · ${evidence}`, 'review-evidence'));
   }
 }
 
-function changeList(previous, next, changes) {
+function changeList(previous, next) {
   const rows = [];
   function add(name, before, after) {
     const format = name === 'upsell_level' ? percent.format : (value) => `${value.toFixed(2)}${name === 'pace' ? '×' : ''}`;
     if (before !== after) rows.push([displayName(name), `${format(before)} → ${format(after)}`]);
   }
-  for (const [field, value] of Object.entries(changes || {})) {
-    if (value && typeof value === 'object') {
-      for (const name of Object.keys(value)) add(name, previous[field]?.[name] ?? 0, next[field]?.[name] ?? 0);
-    } else if (typeof previous[field] === 'number' && typeof next[field] === 'number') {
-      add(field, previous[field], next[field]);
-    }
+  for (const field of ['pace', 'upsell_level']) add(field, previous[field], next[field]);
+  for (const field of ['base_dials', 'emotion_weights']) {
+    const before = previous[field];
+    const after = next[field];
+    const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const name of names) add(name, before[name] ?? 0, after[name] ?? 0);
   }
   return rows;
 }
 
-function showTrialScore({day, round, base_day: baseDay, label, profile, summary: score, completed_orders: completed, changes}) {
+function changeDetails(rows) {
+  const details = element('ul', undefined, 'changes');
+  for (const [label, value] of rows) {
+    const line = element('li');
+    line.append(element('strong', label), element('span', value));
+    details.append(line);
+  }
+  return details;
+}
+
+function clearSelection() {
+  if (!reviewSelection) return;
+  reviewSelection.hidden = true;
+  reviewSelection.replaceChildren();
+}
+
+function showSelection(baseline, selection) {
+  if (!reviewSelection) return;
+  const from = baseline.profile;
+  const to = selection.profile;
+  reviewSelection.replaceChildren(element('h3', baseline === selection
+    ? 'Starting profile retained'
+    : 'Applied to the Café subagent', 'review-title'));
+  if (baseline === selection) {
+    reviewSelection.append(element('p', `Profile v${from.version} had the best result.`, 'selection-profile'));
+  } else {
+    reviewSelection.append(element('p', `Profile v${from.version} → v${to.version}`, 'selection-profile'));
+    const changes = changeList(from, to);
+    if (changes.length) reviewSelection.append(changeDetails(changes));
+  }
+
+  const impact = element('dl', undefined, 'selection-impact');
+  for (const [label, before, after] of [
+    ['Orders completed', `${baseline.completed}/${baseline.score.n_orders}`, `${selection.completed}/${selection.score.n_orders}`],
+    ['Mean satisfaction', percent.format(baseline.score.mean_sat), percent.format(selection.score.mean_sat)],
+  ]) {
+    const metric = element('div');
+    metric.append(element('dt', label), element('dd', before === after ? after : `${before} → ${after}`));
+    impact.append(metric);
+  }
+  reviewSelection.append(impact);
+  reviewSelection.hidden = false;
+}
+
+function showTrialScore({day, round, base_day: baseDay, label, profile, summary: score, completed_orders: completed}) {
   const row = element('tr');
   row.id = `score-trial-${day}`;
   row.tabIndex = -1;
@@ -300,7 +384,7 @@ function showTrialScore({day, round, base_day: baseDay, label, profile, summary:
   const base = scoredTrials.get(baseDay);
   if (base) {
     settings.append(element('span', `From trial ${baseDay}`, 'trial-meta'));
-    for (const [name, change] of changeList(base.profile, profile, changes)) {
+    for (const [name, change] of changeList(base.profile, profile)) {
       settings.append(element('span', `${name} ${change}`));
     }
   } else {
@@ -313,39 +397,33 @@ function showTrialScore({day, round, base_day: baseDay, label, profile, summary:
     element('td', `${completed}/${score.n_orders}`), satisfaction,
     element('td', money.format(score.mean_profit)), element('td', score.objective.toFixed(3), 'objective-score'),
   );
-  scoredTrials.set(day, {profile, row, score});
+  scoredTrials.set(day, {profile, row, score, completed});
   scoreRows.append(row);
   scoreScroll.hidden = false;
 
   if (round) {
+    setArchitectureStage('director', `Round ${round} · Comparing steering profiles`);
     trialProgress.textContent = `Round ${round} · Trial ${day} scored · ${label}`;
     setStatus(`Round ${round}`, 'active');
   }
 }
 
 function showReview({source, rationale, expected_effect: expected, previous_profile: previous,
-  profile, changes, reviewer_error: reviewerError}) {
+  profile, reviewer_error: reviewerError}) {
+  setArchitectureStage('director', 'Baseline reviewed · Testing adjustments');
   const entry = element('div');
-  const sourceLabel = {rule: 'Rule-based reviewer', external: 'External reviewer', llm: 'LLM reviewer'}[source] || 'Reviewer';
-  entry.append(element('p', sourceLabel, 'review-source'));
+  const sourceLabel = {rule: 'Local rules', external: 'External reviewer', llm: 'LLM reviewer'}[source] || 'Reviewer';
+  entry.append(element('p', `Initial proposal · ${sourceLabel}`, 'review-source'));
   if (rationale) entry.append(element('p', rationale, 'review-text'));
-  const rows = changeList(previous, profile, changes);
+  const rows = changeList(previous, profile);
   if (rows.length) {
-    entry.append(element('p', 'Suggested changes', 'review-title'));
-    const details = element('ul', undefined, 'changes');
-    for (const [label, value] of rows) {
-      const line = element('li');
-      line.append(element('strong', label), element('span', value));
-      details.append(line);
-    }
-    entry.append(details);
+    entry.append(changeDetails(rows));
   } else {
     entry.append(element('p', 'The reviewer suggested keeping the baseline settings.', 'review-text'));
   }
-  if (expected) entry.append(element('p', expected, 'expected-effect'));
+  if (expected && source !== 'rule') entry.append(element('p', expected, 'expected-effect'));
   if (reviewerError) entry.append(element('p', reviewerError, 'review-warning'));
-  reviewBody.replaceChildren(entry);
-  review.dataset.state = 'complete';
+  reviewBody.append(entry);
 }
 
 function finish({winner_day: winnerDay, trials_run: trialsRun, rounds_run: roundsRun, stop_reason: stopReason}) {
@@ -354,6 +432,8 @@ function finish({winner_day: winnerDay, trials_run: trialsRun, rounds_run: round
   ran = true;
   controls();
   setStatus('Search complete', 'complete');
+  const decision = winnerDay === 1 ? 'Starting profile retained' : `Director selected trial ${winnerDay} of ${trialsRun}`;
+  setArchitectureStage('complete', decision);
   const {profile, row, score} = scoredTrials.get(winnerDay);
   const selection = winnerDay === 1 ? 'Retained the baseline' : `Selected trial ${winnerDay}`;
   const target = score.valid ? '' : ' Every trial was below the satisfaction target.';
@@ -373,6 +453,8 @@ function fail(message) {
   ready = false;
   controls();
   setStatus('Connection issue', 'error');
+  setArchitectureStage('error', 'Simulation interrupted');
+  clearSelection();
   error.textContent = message;
   error.hidden = false;
 }
@@ -403,7 +485,10 @@ function configure(event) {
   updateDialogueDescription();
   controls();
   if (running) sendStart();
-  else setStatus('Ready', 'waiting');
+  else {
+    setArchitectureStage('idle', 'Ready for a simulation');
+    setStatus('Ready', 'waiting');
+  }
 }
 
 function connect() {

@@ -20,7 +20,7 @@ py -3.12 -m venv .venv
 ```
 
 - Open the [Adaptive Café dashboard](http://127.0.0.1:7862/).
-- In the [Conversation demo](http://127.0.0.1:7862/demo), choose a customer and a drink, then click **Run simulation** to compare steering trials and see the selected profile. The scripted demo runs without API keys.
+- Open the [Deepgram Café Demo](http://127.0.0.1:7862/demo) to see how the director uses customer outcomes to update the café subagent. In **Café Counter**, choose a customer and a drink, then click **Run simulation**. The scripted demo runs without API keys.
 
 Keep PowerShell open while you use the app. Press `Ctrl+C` to stop it. After updating the repo, rerun the startup command and refresh the demo page. For timed simulations and review options, see the [Adaptive Café guide](cafe/review/README.md).
 

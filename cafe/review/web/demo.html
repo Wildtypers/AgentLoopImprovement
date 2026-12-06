@@ -3,16 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Café counter demo · Adaptive Cafe</title>
-  <link rel="stylesheet" href="/assets/demo.css?v=trial-search">
-  <script src="/assets/demo.js?v=trial-search" defer></script>
+  <title>Deepgram Café Demo · Adaptive Café</title>
+  <meta name="description" content="See how a director uses customer outcomes to improve a café subagent’s steering profile.">
+  <link rel="stylesheet" href="/assets/demo.css?v=director-subagent">
+  <script src="/assets/demo.js?v=director-subagent" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/demo">Adaptive Cafe</a>
-      <nav aria-label="Cafe views">
-        <a href="/demo" aria-current="page">Simulation</a>
+      <a class="brand" href="/demo"><span class="brand-mark" aria-hidden="true">≋</span>Adaptive Café</a>
+      <nav aria-label="Café views">
+        <a href="#architecture">Architecture</a>
+        <a href="#counter">Café Counter</a>
         <a href="/">Database</a>
       </nav>
       <span class="connection" id="connection" role="status">Connecting</span>
@@ -20,109 +22,159 @@
   </header>
 
   <main>
-    <div class="page-heading">
-      <div>
-        <h1>Café counter</h1>
-        <p>Compare steering adjustments on the same simulated orders and see how the best profile serves the customer.</p>
+    <section class="hero" aria-labelledby="demo-title">
+      <div class="hero-copy">
+        <h1 id="demo-title">Deepgram Café Demo</h1>
+        <p>See how a director uses customer feedback to improve the café subagent’s next conversation.</p>
       </div>
-      <span class="mode-label">Synthetic customers</span>
-    </div>
+      <a class="hero-action" href="#counter">Open the counter <span aria-hidden="true">↓</span></a>
+    </section>
 
-    <form id="controls" class="controls" aria-label="Configure the café simulation">
-      <label class="field">Customer
-        <select id="scenario" required disabled></select>
-      </label>
-      <label class="field">Drink
-        <select id="drink" required disabled></select>
-      </label>
-      <label class="field" id="reviewer-field" hidden>Reviewer
-        <select id="reviewer">
-          <option value="rule">Local rules</option>
-          <option value="external">External agent</option>
-        </select>
-      </label>
-      <label class="field" id="dialogue-field" hidden>Dialogue
-        <select id="dialogue" aria-describedby="dialogue-description">
-          <option value="rule">Scripted simulation</option>
-          <option value="llm">AI-generated dialogue</option>
-        </select>
-      </label>
-      <label class="field" id="playback-field" hidden>Playback
-        <select id="playback">
-          <option value="text">Text only</option>
-          <option value="deepgram" disabled>Deepgram voices</option>
-        </select>
-      </label>
-      <button id="run" type="submit" disabled>Run simulation <span aria-hidden="true">→</span></button>
-      <p class="scenario-description" id="scenario-description"></p>
-      <p class="dialogue-description" id="dialogue-description" hidden>AI mode rephrases the baseline and selected conversations. Trial scores come from the scripted simulation.</p>
-      <p class="audio-notice" id="audio-notice" role="status" hidden></p>
-      <p class="error" id="error" role="alert" hidden></p>
-    </form>
-    <audio id="audio-player" preload="auto" hidden></audio>
-
-    <section class="panel comparison" id="comparison" aria-labelledby="comparison-title" hidden>
-      <header class="panel-header">
-        <div>
-          <h2 id="comparison-title">Trial scores</h2>
-          <p class="score-guide" id="score-guide"></p>
-        </div>
+    <section class="architecture-panel" id="architecture" data-stage="idle" aria-labelledby="architecture-title">
+      <header class="architecture-heading">
+        <h2 id="architecture-title">Director and subagent</h2>
+        <p>The subagent serves customers. The director reviews the outcomes and sends the selected steering profile back to the subagent.</p>
       </header>
-      <p class="trial-progress" id="trial-progress" role="status"></p>
-      <p id="summary" class="summary" role="status" hidden></p>
-      <div class="score-scroll" id="score-scroll" role="region" aria-label="Trial score table" tabindex="0" hidden>
-        <table class="scores" aria-labelledby="comparison-title" aria-describedby="score-guide">
-          <thead>
-            <tr>
-              <th scope="col">Trial</th>
-              <th scope="col">Steering changes</th>
-              <th scope="col">Orders completed</th>
-              <th scope="col">Mean satisfaction</th>
-              <th scope="col">Profit / order</th>
-              <th scope="col">Objective score</th>
-            </tr>
-          </thead>
-          <tbody id="trial-scores"></tbody>
-        </table>
+      <ol class="architecture-flow" role="list">
+        <li class="architecture-node" data-step="customer">
+          <span class="node-icon" aria-hidden="true">●</span>
+          <div class="node-copy">
+            <h3>Customer</h3>
+            <p>Places an order and reacts to the service.</p>
+          </div>
+        </li>
+        <li class="architecture-connection interaction" role="presentation" aria-hidden="true">
+          <span class="path-arrow">⇄</span>
+          <span>Order and replies</span>
+        </li>
+        <li class="architecture-node" data-step="agent">
+          <span class="node-icon" aria-hidden="true">≋</span>
+          <div class="node-copy">
+            <h3>Café subagent</h3>
+            <p>Takes the order with the pace, tone, and upsell settings in its current profile.</p>
+          </div>
+        </li>
+        <li class="architecture-connection feedback-links" role="presentation" aria-hidden="true">
+          <span class="connection-path"><span>Customer outcomes</span><span class="path-arrow">→</span></span>
+          <span class="connection-path"><span>Selected profile</span><span class="path-arrow">←</span></span>
+        </li>
+        <li class="architecture-node" data-step="director">
+          <span class="node-icon" aria-hidden="true">↻</span>
+          <div class="node-copy">
+            <h3>Director</h3>
+            <p>Tests steering changes and selects a profile using satisfaction and profit.</p>
+          </div>
+        </li>
+      </ol>
+      <div class="architecture-feedback">
+        <p class="loop-label">Every profile serves the same six simulated orders.</p>
+        <p class="architecture-status" id="architecture-status">Ready for a simulation</p>
       </div>
     </section>
 
-    <div class="stage" aria-label="Featured conversations and steering review">
-      <section class="panel trial" id="baseline" data-state="waiting" aria-labelledby="baseline-title">
-        <header class="panel-header">
-          <h2 id="baseline-title">Baseline order</h2>
-          <span class="profile" data-profile hidden></span>
-        </header>
-        <div class="profile-settings" data-settings hidden></div>
-        <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
-        <div class="chat" data-chat role="log" aria-label="Baseline conversation" tabindex="0">
-          <p class="empty">Choose a customer and drink to see the first conversation.</p>
-        </div>
-        <div class="result" data-result hidden></div>
-      </section>
+    <section class="counter-section" id="counter" aria-labelledby="counter-title">
+      <header class="counter-heading">
+        <h2 id="counter-title">Café Counter</h2>
+        <p>Choose a customer and a drink to compare the subagent’s conversations before and after the director’s review.</p>
+      </header>
 
-      <section class="panel review" id="review" data-state="waiting" aria-labelledby="review-title">
-        <header class="panel-header">
-          <h2 id="review-title">Steering review</h2>
-        </header>
-        <div class="review-body" id="review-body" aria-live="polite">
-          <p class="empty">The reviewer checks the baseline and suggests which settings to adjust.</p>
-        </div>
-      </section>
+      <form id="controls" class="controls" aria-label="Configure the café simulation">
+        <label class="field">Customer
+          <select id="scenario" required disabled></select>
+        </label>
+        <label class="field">Drink
+          <select id="drink" required disabled></select>
+        </label>
+        <label class="field" id="reviewer-field" hidden>Reviewer
+          <select id="reviewer">
+            <option value="rule">Local rules</option>
+            <option value="external">External agent</option>
+          </select>
+        </label>
+        <label class="field" id="dialogue-field" hidden>Dialogue
+          <select id="dialogue" aria-describedby="dialogue-description">
+            <option value="rule">Scripted simulation</option>
+            <option value="llm">AI-generated dialogue</option>
+          </select>
+        </label>
+        <label class="field" id="playback-field" hidden>Playback
+          <select id="playback">
+            <option value="text">Text only</option>
+            <option value="deepgram" disabled>Deepgram voices</option>
+          </select>
+        </label>
+        <button id="run" type="submit" disabled>Run simulation <span aria-hidden="true">→</span></button>
+        <p class="scenario-description" id="scenario-description"></p>
+        <p class="dialogue-description" id="dialogue-description" hidden>AI mode rephrases the baseline and selected conversations. Trial scores come from the scripted simulation.</p>
+        <p class="audio-notice" id="audio-notice" role="status" hidden></p>
+        <p class="error" id="error" role="alert" hidden></p>
+      </form>
+      <audio id="audio-player" preload="auto" hidden></audio>
 
-      <section class="panel trial" id="winner" data-state="waiting" aria-labelledby="winner-title" tabindex="-1">
+      <div class="stage" aria-label="Subagent conversations and director decision">
+        <section class="panel trial" id="baseline" data-state="waiting" aria-labelledby="baseline-title">
+          <header class="panel-header">
+            <h2 id="baseline-title">Subagent before review</h2>
+            <span class="profile" data-profile hidden></span>
+          </header>
+          <div class="profile-settings" data-settings hidden></div>
+          <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
+          <div class="chat" data-chat role="log" aria-label="Baseline conversation" tabindex="0">
+            <p class="empty">Choose a customer and drink to see the first conversation.</p>
+          </div>
+          <div class="result" data-result hidden></div>
+        </section>
+
+        <section class="panel review" id="review" data-state="waiting" aria-labelledby="review-title">
+          <header class="panel-header">
+            <h2 id="review-title">Director’s decision</h2>
+          </header>
+          <div class="review-body" id="review-body" aria-live="polite">
+            <p class="empty">The director reviews how the subagent served the customer and tests changes to its profile.</p>
+          </div>
+          <div class="review-selection" id="review-selection" hidden></div>
+        </section>
+
+        <section class="panel trial" id="winner" data-state="waiting" aria-labelledby="winner-title" tabindex="-1">
+          <header class="panel-header">
+            <h2 id="winner-title">Subagent after review</h2>
+            <span class="profile" data-profile hidden></span>
+          </header>
+          <div class="profile-settings" data-settings hidden></div>
+          <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
+          <div class="chat" data-chat role="log" aria-label="Selected conversation" tabindex="0">
+            <p class="empty">The subagent serves the same customer using the director’s selected profile.</p>
+          </div>
+          <div class="result" data-result hidden></div>
+        </section>
+      </div>
+
+      <section class="panel comparison" id="comparison" aria-labelledby="comparison-title" hidden>
         <header class="panel-header">
-          <h2 id="winner-title">Selected order</h2>
-          <span class="profile" data-profile hidden></span>
+          <div>
+            <h2 id="comparison-title">Trial scores</h2>
+            <p class="score-guide" id="score-guide"></p>
+          </div>
         </header>
-        <div class="profile-settings" data-settings hidden></div>
-        <p class="dialogue-notice" data-dialogue-notice role="status" hidden></p>
-        <div class="chat" data-chat role="log" aria-label="Selected conversation" tabindex="0">
-          <p class="empty">The conversation for the selected profile appears here.</p>
+        <p class="trial-progress" id="trial-progress" role="status"></p>
+        <p id="summary" class="summary" role="status" hidden></p>
+        <div class="score-scroll" id="score-scroll" role="region" aria-label="Trial score table" tabindex="0" hidden>
+          <table class="scores" aria-labelledby="comparison-title" aria-describedby="score-guide">
+            <thead>
+              <tr>
+                <th scope="col">Trial</th>
+                <th scope="col">Steering changes</th>
+                <th scope="col">Orders completed</th>
+                <th scope="col">Mean satisfaction</th>
+                <th scope="col">Profit / order</th>
+                <th scope="col">Objective score</th>
+              </tr>
+            </thead>
+            <tbody id="trial-scores"></tbody>
+          </table>
         </div>
-        <div class="result" data-result hidden></div>
       </section>
-    </div>
+    </section>
   </main>
 </body>
 </html>
